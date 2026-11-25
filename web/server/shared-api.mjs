@@ -129,6 +129,25 @@ export function sharedApi(bus, config, broadcast) {
     try { return await bus.rpc('thread/turns/list', { threadId: id, limit: 20, itemsView: 'full', sortDirection: 'desc', ...(cursor ? { cursor } : {}) }); }
     catch (error) { if (/not materialized yet/.test(error.message)) return { data: [], nextCursor: null }; throw error; }
   }
+  async function turnSummaries(threadId, limit, cursor, itemsView = 'notLoaded') {
+    const params = { threadId, limit, itemsView, sortDirection: 'desc', ...(cursor ? { cursor } : {}) };
+    try { return await bus.rpc('thread/turns/list', params); }
+    catch (error) {
+      if (/not materialized yet|rollout .* is empty/i.test(error.message)) return { data: [], nextCursor: null };
+      if (itemsView === 'notLoaded' && /paginated_threads.*not supported|notLoaded|itemsView.*(?:unsupported|invalid)/i.test(error.message)) {
+        return turnSummaries(threadId, limit, cursor, 'summary');
+      }
+      if (cursor || (error.rpcCode !== -32601 && !/list_turns is not supported|unknown method|method not found/i.test(error.message))) throw error;
+    }
+    try {
+      const { thread } = await bus.rpc('thread/read', { threadId, includeTurns: true });
+      const data = (thread.turns || []).slice().reverse();
+      return { data: limit === 1 ? data.slice(0, 1) : data, nextCursor: null };
+    } catch (error) {
+      if (/not materialized yet|rollout .* is empty|list_turns is not supported/i.test(error.message)) return { data: [], nextCursor: null };
+      throw error;
+    }
+  }
   async function idle(cwd) {
     const threads = await listThreads(bus, { cwd });
     if (threads.some(t => t.status?.type === 'active' || reservations.has(t.id))) throw new HttpError(409, '目录中有任务运行，请先停止任务');
@@ -409,14 +428,7 @@ export function sharedApi(bus, config, broadcast) {
       return res.json({ ...page, active: t.status?.type === 'active' || reservations.has(t.id), approvals: await pending() });
     }
     if (req.query.view === 'timing') {
-      const params = { threadId: t.id, limit: 50, itemsView: 'notLoaded', sortDirection: 'desc', ...(cursor ? { cursor } : {}) };
-      let result;
-      try { result = await bus.rpc('thread/turns/list', params); }
-      catch (error) {
-        if (/not materialized yet|list_turns is not supported yet/i.test(error.message)) return res.json({ turns: [], nextCursor: null });
-        if (!/paginated_threads.*not supported|notLoaded|itemsView.*(?:unsupported|invalid)/i.test(error.message)) throw error;
-        result = await bus.rpc('thread/turns/list', { ...params, itemsView: 'summary' });
-      }
+      const result = await turnSummaries(t.id, 50, cursor);
       return res.json({ turns: result.data.map(({ id, status, startedAt, completedAt, durationMs }) => ({ id, status, startedAt, completedAt, durationMs })),
         nextCursor: result.nextCursor ?? null });
     }
@@ -432,7 +444,8 @@ export function sharedApi(bus, config, broadcast) {
     const requestId = req.body.requestId;
     requireValue(requestId === undefined || (typeof requestId === 'string' && /^[a-f0-9]{32}$/i.test(requestId)), '消息请求标识无效');
     const settings = req.body.modelSettings;
-    const settingsKey = JSON.stringify([settings?.model, settings?.effort, settings?.provider, req.body.plan]);
+    const { resumeTurnId } = req.body;
+    const settingsKey = JSON.stringify([settings?.model, settings?.effort, settings?.provider, req.body.plan, resumeTurnId]);
     const key = requestId && JSON.stringify([req.user?.id, req.params.sid, requestId]);
     const remember = result => {
       if (!key) return;
@@ -450,7 +463,13 @@ export function sharedApi(bus, config, broadcast) {
     const images = decodeImages(req.body.images), files = decodeFiles(req.body.files);
     const attachments = req.body.attachments || [];
     requireValue(Array.isArray(attachments), '附件引用无效');
-    requireValue(typeof text === 'string' && (questionId || text.trim() || images.length || files.length || attachments.length), '请输入消息或附件');
+    const hasContent = typeof text === 'string' && (text.trim() || images.length || files.length || attachments.length);
+    if (resumeTurnId !== undefined) {
+      requireValue(typeof resumeTurnId === 'string' && resumeTurnId && resumeTurnId.length <= 512 &&
+        typeof text === 'string' && !hasContent && questionId === undefined && !req.body.steer, '请单独提交继续任务请求');
+    } else {
+      requireValue(typeof text === 'string' && (questionId || hasContent), '请输入消息或附件');
+    }
     await locks.run(req.params.sid, async () => {
       let t = await thread(req);
       const receipt = key && submitted.get(key);
@@ -489,6 +508,10 @@ export function sharedApi(bus, config, broadcast) {
       requireValue(settings === undefined || !steer && !questionId, '模型设置只能用于新消息');
       if (!steer && (t.status?.type === 'active' || reservations.has(t.id))) throw new HttpError(409, '会话正在执行');
       if (steer && !bus.supports('turn/steer')) throw new HttpError(409, '执行端不支持追加要求');
+      if (resumeTurnId !== undefined) {
+        const { data: [latest] } = await turnSummaries(t.id, 1);
+        if (latest?.id !== resumeTurnId || latest.status !== 'interrupted') throw new HttpError(409, '最近一轮已变化，无法继续此任务');
+      }
       const selected = settings === undefined ? null : await models.selection(settings, t.cwd, t);
       const content = text.trim() ? [{ type: 'text', text }] : [];
       for (const transferId of attachments) {
@@ -568,7 +591,7 @@ export function sharedApi(bus, config, broadcast) {
     });
   });
   router.post('/projects/:pid/sessions/:sid/stop', async (req, res) => {
-    const t = await thread(req), result = await turns(t.id);
+    const t = await thread(req), result = await turnSummaries(t.id, 20);
     const turn = result.data.find(x => x.status === 'inProgress');
     if (turn) await bus.rpc('turn/interrupt', { threadId: t.id, turnId: turn.id });
     res.json({ ok: true });
