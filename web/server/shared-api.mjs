@@ -11,6 +11,7 @@ import { absolute, projectId, projectOf, sessionOf, listThreadPage, listThreads,
 import { historyPage } from './history-page.mjs';
 import { projectCatalog } from './project-catalog.mjs';
 import { modelCatalog } from './model-catalog.mjs';
+import { taskStatus } from './task-status.mjs';
 import { normalizeAnswers, parseQuestionReply, pendingQuestions, questionKey, questionReply } from '../user-input.mjs';
 
 export function sharedApi(bus, config, broadcast) {
@@ -34,6 +35,7 @@ export function sharedApi(bus, config, broadcast) {
   const listedSession = t => ({ ...sessionOf(t), running: t.status?.type === 'active' || reservations.has(t.id), waiting: waiting(t) });
   const catalogPage = projectCatalog(bus, listedSession);
   const models = modelCatalog(bus, config.modelProviders);
+  const metrics = taskStatus((sessionId, summary) => broadcast(null, { type: 'task-status', sessionId, summary }));
   const capabilities = () => ({ steer: bus.supports('turn/steer'), plan: bus.supports('config/read') && bus.supports('turn/start'),
     models: models.supported(),
     renameThread: bus.supports('thread/name/set'), archiveThread: bus.supports('thread/archive'), deleteProject: bus.supports('thread/delete'),
@@ -41,8 +43,12 @@ export function sharedApi(bus, config, broadcast) {
     fileTransfer: transport?.limits(), maxFileBytes: transport?.limits() ? transport.limits().maxFileBytes : null });
   const status = () => ({ connected: bus.ready(), state: bus.state.state, runId: bus.state.runId,
     activeTasks: reservations.size, maxConcurrentTasks: null, capabilities: capabilities() });
-  let runId;
+  let runId, metricsRunId;
   bus.on('status', () => {
+    if (bus.ready()) {
+      if (metricsRunId !== bus.state.runId) metrics.clear();
+      metricsRunId = bus.state.runId;
+    } else metrics.disconnected();
     if (runId !== bus.state.runId || !bus.ready()) { reservations.clear(); approvals.clear(); answeredQuestions.clear(); asyncQuestions.clear(); }
     runId = bus.state.runId;
     broadcast(null, { type: 'status', ...status() });
@@ -52,6 +58,7 @@ export function sharedApi(bus, config, broadcast) {
     const params = message.params || {}, id = params.threadId || params.thread?.id;
     if (message.method === 'serverRequest/resolved') approvals.delete(String(params.requestId));
     if (!id) return;
+    metrics.event(id, message.method, params);
     if (message.method === 'turn/started') reservations.set(id, params.turn.id);
     if (message.method === 'turn/completed') {
       reservations.delete(id);
@@ -255,10 +262,13 @@ export function sharedApi(bus, config, broadcast) {
     const requestedName = name ? displayName(name) : undefined;
     if (requestedName && !bus.supports('thread/name/set')) throw new HttpError(409, '当前连接尚未支持修改会话名称，请更新桌面连接服务，或不填写名称创建会话');
     const selected = settings === undefined ? null : await models.selection(settings, cwd);
-    const { thread: created } = await bus.rpc('thread/start', { cwd, sandbox: config.sandbox, approvalPolicy: config.approvalPolicy,
+    const { thread: created, model, reasoningEffort, modelProvider } = await bus.rpc('thread/start', { cwd, sandbox: config.sandbox, approvalPolicy: config.approvalPolicy,
       ...(selected ? { model: selected.model, modelProvider: selected.provider,
         ...(selected.effort ? { config: { model_reasoning_effort: selected.effort } } : {}) } : {}) });
     if (projectId(created.cwd) !== projectId(cwd)) throw new HttpError(502, '执行端工作目录不匹配');
+    const nameFromServer = model || created.model;
+    metrics.created(created.id, nameFromServer ? { name: nameFromServer, effort: reasoningEffort ?? created.reasoningEffort,
+      provider: modelProvider ?? created.modelProvider, source: 'session' } : undefined);
     let warning;
     if (requestedName) {
       try { await bus.rpc('thread/name/set', { threadId: created.id, name: requestedName }); }
@@ -418,7 +428,12 @@ export function sharedApi(bus, config, broadcast) {
   router.post('/projects/:pid/sessions/:sid/archive', archiveSession);
   // Older pages may still submit DELETE. They receive the same archive behavior.
   router.delete('/projects/:pid/sessions/:sid', archiveSession);
-  router.get('/projects/:pid/sessions/:sid/models', async (req, res) => res.json(await models.options(await thread(req))));
+  router.get('/projects/:pid/sessions/:sid/models', async (req, res) => {
+    const t = await thread(req), catalog = await models.options(t);
+    const { model: name, effort, provider } = catalog.current;
+    if (context.getStore().runId === bus.state.runId) metrics.configured(t.id, { name, effort, provider, source: 'session' });
+    res.json(catalog);
+  });
   router.get('/projects/:pid/sessions/:sid/history', async (req, res) => {
     const t = await thread(req), cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const pending = () => pendingForThread(t);
@@ -565,6 +580,7 @@ export function sharedApi(bus, config, broadcast) {
         if (reservations.has(t.id) || t.status?.type === 'active') throw new HttpError(409, '会话正在执行');
         reservations.set(t.id, 'pending');
       });
+      let recordRequest;
       try {
         const resumed = t.status?.type === 'notLoaded' ? await resumeThread(t) : null;
         if (resumed) t = resumed.thread;
@@ -576,12 +592,19 @@ export function sharedApi(bus, config, broadcast) {
         }
         remember(null);
         rememberQuestion();
+        const requested = overrides.model || overrides.collaborationMode?.settings.model;
+        const name = requested || resumed?.model || t.model;
+        recordRequest = metrics.requesting(t.id, name ? { name, source: requested ? 'request' : 'session',
+          effort: overrides.effort ?? overrides.collaborationMode?.settings.reasoning_effort ?? resumed?.reasoningEffort ?? t.reasoningEffort,
+          provider: selected?.provider ?? resumed?.modelProvider ?? t.modelProvider } : undefined);
         const { turn } = await bus.rpc('turn/start', { threadId: t.id, input: content, ...overrides });
+        recordRequest(turn.id);
         if (reservations.has(t.id)) reservations.set(t.id, turn.id);
         const result = { turnId: turn.id };
         remember(result);
         res.json(result);
       } catch (error) {
+        recordRequest?.(undefined, [503, 504].includes(error.status));
         if (![503, 504].includes(error.status)) {
           reservations.delete(t.id); submitted.delete(key);
           if (answeredKey) answeredQuestions.delete(answeredKey);
@@ -748,5 +771,5 @@ export function sharedApi(bus, config, broadcast) {
       await bus.rpc('fs/remove', { path: target, recursive: true, force: false }); res.json({ ok: true });
     });
   });
-  return { router, status };
+  return { router, status, taskSnapshot: metrics.snapshot };
 }

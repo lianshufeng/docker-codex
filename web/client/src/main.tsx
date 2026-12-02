@@ -11,6 +11,7 @@ import { duration, messageTime, separator, type ItemTiming, type TurnTiming } fr
 import { Plus, Folder, FolderOpen, MessageSquare, LoaderCircle, PanelLeftClose, PanelLeftOpen, ArrowUp, Play, Square, ChevronDown, ChevronRight, Files, X, Download, Archive, Trash2, RefreshCw, LogOut, KeyRound, Settings2, ArrowLeft, Check, AlertCircle, Pencil, Terminal, Globe, File, FileText } from 'lucide-react';
 import './style.css';
 import { ThemeSettings } from './theme-settings';
+import { TaskStatus, type TaskSummary } from './task-status';
 import { NewSessionModelPicker, SessionModelPicker, useModelCatalog, type ModelSettings, type NewSessionModel } from './model-picker';
 import './images.css';
 import './chat-scroll.css';
@@ -90,6 +91,7 @@ function App() {
   const [status, setStatus] = useState<any>({ connected: false, state: 'connecting' });
   const [items, setItems] = useState<Item[]>([]), [running, setRunning] = useState(false), [loadingHistory, setLoadingHistory] = useState(false), [cursor, setCursor] = useState<string | null>(null);
   const [turnTimes, setTurnTimes] = useState<{ sid: string; turns: Record<string, TurnTiming> }>({ sid: '', turns: {} });
+  const [taskSummary, setTaskSummary] = useState<{ sid: string; runId?: string; summary: TaskSummary | null }>();
   const [interruptedTurn, setInterruptedTurn] = useState<{ sid: string; runId?: string; id: string } | null>(null);
   const turnEventVersion = useRef(0);
   const [approvals, setApprovals] = useState<any[]>([]), [filePath, setFilePath] = useState(''), [files, setFiles] = useState<any[]>([]);
@@ -497,7 +499,14 @@ function App() {
           return;
         }
         if (data.type === 'subscribed') {
-          if (data.threadId && data.threadId === selection.current.sid) void loadHistory(false, true);
+          if (data.threadId && data.threadId === selection.current.sid) {
+            setTaskSummary({ sid: data.threadId, runId: subscribedRun, summary: data.summary ?? null });
+            void loadHistory(false, true);
+          }
+          return;
+        }
+        if (data.type === 'task-status') {
+          if (data.sessionId === selection.current.sid) setTaskSummary({ sid: data.sessionId, runId: subscribedRun, summary: data.summary });
           return;
         }
         if (data.type === 'question-activity') {
@@ -938,6 +947,7 @@ function App() {
         if (canSubmit) void send(event, message, () => setMessage(''), running, resumeTurnId);
       };
       return <div className="composer-wrap">{uploadProgress && <div className="notice" role="status">正在上传 {uploadProgress}，失败后重新选择文件可续传</div>}<form className="composer" onSubmit={submit}>
+    {session && <TaskStatus key={sid} summary={taskSummary?.sid === sid && taskSummary.runId === status.runId ? taskSummary.summary : null} running={running} connected={connected} waiting={approvals.some(request => request.params?.isBlocking !== false)}/>}
     {images.length > 0 && <div className="image-attachments">{images.map((file,index) => <div className="image-attachment" key={index} title={`${file.name} · ${formatBytes(file.size)}`}>{file.image ? <img src={file.data} alt={`待发送图片 ${index+1}`}/> : <div className="file-attachment"><FileText size={22}/><span>{file.name}<small>{formatBytes(file.size)}</small></span></div>}<button type="button" aria-label={`移除${file.image ? '图片' : '附件'} ${index+1}`} disabled={busy} onClick={() => setImages(current => current.filter((_,i) => i !== index))}><X size={14}/></button></div>)}</div>}
     <textarea aria-label="发送消息" value={message} onChange={e => setMessage(e.target.value)} onPaste={pasteImages} placeholder={waitingForAnswer ? '请先在问题卡片中回答' : session ? '描述任务，或粘贴图片…' : '先创建一个项目和会话'} disabled={!session||busy||waitingForAnswer} onKeyDown={e => {if(!isMobile&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){submit(e)}}}/><div className="composer-bottom"><div className="composer-settings">{status.capabilities?.plan && session ? <button type="button" className="mode-button" disabled={running || busy} aria-pressed={planMode === true} onClick={() => setPlanMode(value => !value)}>{planMode ? '计划模式' : '普通模式'}</button> : <><span className="dot"/> AI 助手</>}{canPickModel && session && <SessionModelPicker {...sessionModels} disabled={!connected || running || busy} value={modelDraft} onChange={setModelDraft}/>}</div><div><input ref={fileInput} type="file" multiple hidden onChange={e => { addFiles(Array.from(e.target.files || [])); e.currentTarget.value = ''; }}/><button type="button" className="icon-button" title="添加文件（支持分块上传和断点续传）" aria-label="添加文件" disabled={!session||busy||readingFiles||!canFiles} onClick={() => fileInput.current?.click()}><Plus size={18}/></button><span className="enter-hint">{running?(canSteer?'追加到当前任务':'等待当前任务完成'):resumeTurnId?'Enter 继续任务':'Enter 发送 · Shift + Enter 换行'}</span>{running && <button type="button" className="stop-button" title="停止任务" aria-label="停止任务" onClick={stop}><Square size={14} fill="currentColor"/></button>}<button type="submit" className="send-button" aria-label={resumeTurnId?'继续任务':running?'追加要求':'发送消息'} title={resumeTurnId?'继续任务':undefined} disabled={!canSubmit}>{resumeTurnId?<Play size={18}/>:<ArrowUp size={18}/>}</button></div></div></form><div className="composer-note">AI 助手 可能会出错，请核对重要信息。<span>所有登录用户共享当前执行端</span></div></div>;
     }}</ComposerDraft></main>

@@ -39,6 +39,7 @@ function broadcast(uid, message) {
   }
   for (const socket of sockets) {
     if (uid && socket.uid !== uid) continue;
+    if (message.type === 'task-status' && socket.threadId !== message.sessionId) continue;
     const payload = !socket.scoped ? data : message.type === 'rpc' && socket.threadId !== message.sessionId ? activity : scopedData;
     if (!payload) continue;
     try {
@@ -125,7 +126,7 @@ server.on('upgrade', (req, socket, head) => {
           const data = JSON.parse(bytes.toString());
           if (client.scoped && data?.type === 'subscribe' && typeof data.threadId === 'string' && data.threadId.length <= 256) {
             client.threadId = data.threadId;
-            client.send(JSON.stringify({ type: 'subscribed', threadId: data.threadId }));
+            client.send(JSON.stringify({ type: 'subscribed', threadId: data.threadId, summary: shared.taskSnapshot(data.threadId) }));
           }
         } catch {}
       });

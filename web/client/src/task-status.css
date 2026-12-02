@@ -1,0 +1,43 @@
+.main-header .breadcrumb { min-width: 0; }
+.main-header .breadcrumb > :is(span, strong) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer:has(> .task-status) { padding-top: 0; }
+.task-status { border-bottom: 1px solid var(--border,#3b3b3b); margin-bottom: 8px; }
+.task-status-trigger { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; padding: 4px 4px 4px 0; min-height: 36px; border-radius: 6px; color: var(--text-secondary,#bbb); font-size: 12px; text-align: left; }
+.task-status-trigger:hover, .task-status-trigger[aria-expanded="true"] { color: var(--text,#eee); }
+.task-status-trigger:focus-visible { outline-offset: -2px; }
+.task-status-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.task-status-summary > span { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.task-status-summary > span + span { border-left: 1px solid var(--border-strong,#444); padding-left: 12px; }
+.task-status-summary strong { color: var(--text,#eee); font-variant-numeric: tabular-nums; font-weight: 600; }
+.task-status-chevron { transition: transform .15s; }
+.task-status-trigger[aria-expanded="false"] .task-status-chevron { transform: rotate(180deg); }
+.task-status-dialog { position: fixed; z-index: 12; inset: auto var(--task-right) var(--task-bottom) auto; margin: 0; width: min(440px, calc(100dvw - 24px)); max-height: min(var(--task-space), 560px); max-width: none; padding: 0; background: var(--surface,#242424); color: var(--text,#eee); border: 1px solid var(--border-strong,#444); border-radius: 14px; box-shadow: 0 12px 36px #0004; }
+.task-status-dialog::backdrop { background: transparent; }
+.task-status-details { padding: 16px; overflow-wrap: anywhere; }
+.task-status-details header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px; }
+.task-status-details h2 { font-size: 16px; margin: 0; }
+.task-status-details header p { margin: 5px 0 0; color: var(--text-muted,#aaa); font-size: 12px; }
+.task-status-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.task-status-metrics > div { display: grid; align-content: start; gap: 4px; padding: 9px; border-radius: 8px; background: var(--surface-raised,#303030); }
+.task-status-metrics span, .task-status-metrics small, .task-status-plan small { color: var(--text-secondary,#ccc); font-size: 11px; }
+.task-status-metrics strong { font-size: 13px; font-variant-numeric: tabular-nums; }
+.task-status-plan { margin-top: 16px; }
+.task-status-plan > div { display: flex; justify-content: space-between; font-size: 13px; }
+.task-status-plan progress { display: block; width: 100%; height: 6px; margin-top: 8px; accent-color: var(--link,#a8c6ff); }
+.task-status-plan ol { list-style: none; padding: 0; margin: 10px 0 0; }
+.task-status-plan li { display: grid; grid-template-columns: 16px 1fr auto; align-items: start; gap: 8px; padding: 5px 0; font-size: 12px; }
+.task-status-plan li svg { color: var(--link,#a8c6ff); }
+.task-status-counts { font-size: 12px; margin: 12px 0 0; color: var(--text-secondary,#ccc); }
+.task-status-tokens { border-top: 1px solid var(--border,#3b3b3b); padding-top: 10px; margin: 12px 0 0; display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; font-size: 12px; }
+.task-status-tokens dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 800px) {
+  .task-status-trigger { min-height: 44px; padding-right: 0; }
+  .task-status-summary { gap: 4px 8px; }
+  .task-status-summary > span + span { padding-left: 8px; }
+  .task-status-progress-label { display: none; }
+  .task-status-dialog { inset: auto 0 0; width: 100%; max-height: 76dvh; border-radius: 16px 16px 0 0; }
+  .task-status-trigger[aria-expanded="false"] .task-status-chevron { transform: none; }
+  .task-status-dialog::backdrop { background: #0006; }
+  .task-status-details { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .task-status-details header button { min-width: 44px; min-height: 44px; }
+}
