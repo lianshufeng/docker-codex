@@ -39,8 +39,12 @@
   .jump-latest { right: max(12px, env(safe-area-inset-right)); }
   .app {
     height: var(--mobile-viewport-height, 100dvh);
-    --composer-limit: calc(var(--mobile-viewport-height, 100dvh) * .3);
     --composer-safe-bottom: max(4px, env(safe-area-inset-bottom));
+    --composer-input-line: 24px;
+    --composer-input-min: calc(2 * var(--composer-input-line));
+    /* Two lines, the action row, borders and padding take priority on short viewports. */
+    --composer-min: calc(var(--composer-input-min) + 53px + var(--composer-safe-bottom));
+    --composer-limit: max(var(--composer-min), calc(var(--mobile-viewport-height, 100dvh) * .3));
   }
   .composer-wrap {
     display: flex;
@@ -65,8 +69,7 @@
     --composer-extra-height: calc(var(--composer-limit) * .382);
     display: block;
     flex: 0 0 auto;
-    /* Leave room for one input line, the action row, borders and padding. */
-    max-height: min(var(--composer-extra-height), calc(var(--composer-limit) - 77px - var(--composer-safe-bottom)));
+    max-height: min(var(--composer-extra-height), calc(var(--composer-limit) - var(--composer-min)));
     overflow: auto;
   }
   .composer-extra:has(.image-attachments) { --composer-extra-height: max(94px, var(--composer-limit) * .382); }
@@ -85,11 +88,11 @@
   }
   .composer-wrap .composer textarea {
     flex: 0 1 auto;
-    height: var(--composer-text-height, 1.5em);
-    min-height: 1.5em;
+    height: var(--composer-text-height, var(--composer-input-min));
+    min-height: var(--composer-input-min);
     max-height: none;
     margin-top: 3px;
-    line-height: 1.5;
+    line-height: var(--composer-input-line);
     resize: none;
   }
   @supports (field-sizing: content) {
