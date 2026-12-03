@@ -1,6 +1,6 @@
 .main-header .breadcrumb { min-width: 0; }
 .main-header .breadcrumb > :is(span, strong) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer:has(> .task-status) { padding-top: 0; }
+.composer:has(> .composer-extra > .task-status) { padding-top: 0; }
 .task-status { border-bottom: 1px solid var(--border,#3b3b3b); margin-bottom: 8px; }
 .task-status-trigger { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; padding: 4px 4px 4px 0; min-height: 36px; border-radius: 6px; color: var(--text-secondary,#bbb); font-size: 12px; text-align: left; }
 .task-status-trigger:hover, .task-status-trigger[aria-expanded="true"] { color: var(--text,#eee); }

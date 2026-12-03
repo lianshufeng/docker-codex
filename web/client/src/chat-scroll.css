@@ -8,6 +8,7 @@
 .chat-region .chat-scroll { scroll-behavior: auto; overflow-anchor: none; }
 .plain-reply { white-space: pre-wrap; }
 .mode-button { padding: 6px; }
+.composer-extra { display: contents; }
 .history-more {
   min-height: 32px;
   margin-bottom: 25px;
@@ -36,7 +37,89 @@
 
 @media (max-width: 800px) {
   .jump-latest { right: max(12px, env(safe-area-inset-right)); }
-  .composer-wrap { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .app {
+    height: var(--mobile-viewport-height, 100dvh);
+    --composer-limit: calc(var(--mobile-viewport-height, 100dvh) * .3);
+    --composer-safe-bottom: max(4px, env(safe-area-inset-bottom));
+  }
+  .composer-wrap {
+    display: flex;
+    flex-direction: column;
+    max-height: var(--composer-limit);
+    padding: 4px 12px var(--composer-safe-bottom);
+  }
+  .composer-wrap > .notice {
+    flex: 0 1 auto;
+    max-height: 1.5em;
+    overflow: auto;
+    margin: 0 4px 2px;
+  }
+  .composer-wrap .composer {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0 8px;
+    overflow: auto;
+  }
+  .composer-extra {
+    --composer-extra-height: calc(var(--composer-limit) * .382);
+    display: block;
+    flex: 0 0 auto;
+    /* Leave room for one input line, the action row, borders and padding. */
+    max-height: min(var(--composer-extra-height), calc(var(--composer-limit) - 77px - var(--composer-safe-bottom)));
+    overflow: auto;
+  }
+  .composer-extra:has(.image-attachments) { --composer-extra-height: max(94px, var(--composer-limit) * .382); }
+  .composer-extra:empty { display: none; }
+  .composer-extra .task-status { margin-bottom: 0; }
+  .composer-extra .image-attachments { flex-wrap: nowrap; overflow-x: auto; padding: 6px; }
+  .composer-extra .image-attachment { flex: none; }
+  .composer-extra .image-attachment img { width: 36px; height: 36px; }
+  .composer-extra .file-attachment { padding: 3px 16px 3px 6px; height: 36px; }
+  .composer-extra .file-attachment span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+  }
+  .composer-wrap .composer textarea {
+    flex: 0 1 auto;
+    height: var(--composer-text-height, 1.5em);
+    min-height: 1.5em;
+    max-height: none;
+    margin-top: 3px;
+    line-height: 1.5;
+    resize: none;
+  }
+  @supports (field-sizing: content) {
+    .composer-wrap .composer textarea { field-sizing: content; height: auto; }
+  }
+  .composer-wrap .composer-bottom {
+    position: sticky;
+    bottom: 0;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 4px;
+    margin-top: 0;
+    background: inherit;
+  }
+  .composer-bottom > .composer-settings {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .composer-settings .mode-button { flex: none; }
+  .composer-settings .model-settings { flex: none; flex-wrap: nowrap; }
+  .composer-settings .model-settings select { max-width: min(100px, 26vw); padding-inline: 4px; }
+  .composer-settings .model-settings select:nth-of-type(2) { max-width: 80px; }
+  .composer-bottom > .composer-settings + div { gap: 2px; }
+  .composer-note { flex-shrink: 1; min-height: 0; overflow: hidden; margin-top: 3px; }
+  .composer-wrap:focus-within .composer-note { display: none; }
   .send-button, .stop-button { min-width: 44px; min-height: 44px; }
   .composer .mode-button, .composer .icon-button { min-height: 44px; min-width: 44px; }
+}
+
+@media (max-width: 800px) and (max-height: 520px) {
+  .composer-note { display: none; }
 }
