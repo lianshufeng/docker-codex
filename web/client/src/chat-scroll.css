@@ -41,8 +41,8 @@
     height: var(--mobile-viewport-height, 100dvh);
     --composer-safe-bottom: max(4px, env(safe-area-inset-bottom));
     --composer-input-line: 24px;
-    --composer-input-min: calc(2 * var(--composer-input-line));
-    /* Two lines, the action row, borders and padding take priority on short viewports. */
+    --composer-input-min: calc(3 * var(--composer-input-line));
+    /* Three lines, the action row, borders and padding take priority on short viewports. */
     --composer-min: calc(var(--composer-input-min) + 53px + var(--composer-safe-bottom));
     --composer-limit: max(var(--composer-min), calc(var(--mobile-viewport-height, 100dvh) * .3));
   }
