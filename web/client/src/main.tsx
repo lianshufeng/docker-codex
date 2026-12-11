@@ -202,11 +202,14 @@ function App() {
   }
   const projectsVersion = useRef(0);
   const projectRequest = useRef<AbortController | null>(null);
+  const removedDuringProjectRequest = useRef(new Set<string>());
   async function refreshProjects(selected = selection.current.sid, more?: string, merge = false) {
-    if (merge && projectRequest.current) return [];
+    if (merge && projectRequest.current) return;
     projectRequest.current?.abort();
     const request = new AbortController();
     projectRequest.current = request;
+    const removed = new Set<string>();
+    removedDuringProjectRequest.current = removed;
     const version = ++projectsVersion.current;
     const turnAt = turnVersion.current;
     const params = new URLSearchParams({ view: 'page', selected });
@@ -214,21 +217,24 @@ function App() {
     setProjectLoading(true);
     try {
       const result = await api('/projects?' + params, { signal: request.signal });
-      if (version === projectsVersion.current) {
-        setProjects(current => mergeProjects(current, result.projects));
-        if (!merge || more) setProjectCursor(result.nextCursor ?? null);
-        const received = new Set<string>(result.projects.flatMap((p: Project) => p.sessions.map(s => s.id)));
-        setRecentThreadIds(current => new Set([...current, ...received]));
-        setTurnActivity(current => {
-          return new Map([...current].filter(([id, activity]) => !received.has(id) || activity.version > turnAt));
-        });
-      }
-      return result.projects as Project[];
+      if (request.signal.aborted || version !== projectsVersion.current) return;
+      const projects = (result.projects as Project[]).flatMap(project => {
+        const sessions = project.sessions.filter(session => !removed.has(session.id));
+        return sessions.length ? [{ ...project, sessions }] : [];
+      });
+      setProjects(current => mergeProjects(current, projects));
+      if (!merge || more) setProjectCursor(result.nextCursor ?? null);
+      const received = new Set(projects.flatMap(project => project.sessions.map(session => session.id)));
+      setRecentThreadIds(current => new Set([...current, ...received]));
+      setTurnActivity(current => {
+        return new Map([...current].filter(([id, activity]) => !received.has(id) || activity.version > turnAt));
+      });
+      return projects;
     } catch (error) {
       if (!request.signal.aborted) throw error;
-      return [];
+      return;
     } finally {
-      if (version === projectsVersion.current) {
+      if (projectRequest.current === request) {
         projectRequest.current = null;
         setProjectLoading(false);
       }
@@ -409,6 +415,7 @@ function App() {
     setProjects([]); setItems([]); setApprovals([]); setRetry(null); setPid(''); setSid(''); setSessionQuery(''); setRecentLimit(8);
     let disposed = false, socket: WebSocket, timer: ReturnType<typeof setTimeout>;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined, reconnects = 0, previousRun: string | undefined;
+    let ready = false;
     let deltaFrame = 0;
     const deltas = new Map<string, { turnId: string; text: string }>();
     function flushDeltas() {
@@ -429,7 +436,15 @@ function App() {
     }
     function scheduleProjects() {
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => void refreshProjects(selection.current.sid, undefined, true).catch(e => setError(e.message)), 350);
+      if (disposed || document.hidden || !ready) return;
+      refreshTimer = setTimeout(() => {
+        if (disposed || document.hidden || !ready) return;
+        if (projectRequest.current) { scheduleProjects(); return; }
+        if (!initialListLoaded) void loadInitialProjects();
+        else void refreshProjects('', undefined, true).catch(() => {
+          // 后台补查失败时，保留列表并等待下一次触发。
+        });
+      }, 350);
     }
     let initialListLoaded = false, initialListLoading = false;
     async function loadInitialProjects() {
@@ -437,7 +452,7 @@ function App() {
       initialListLoading = true;
       try {
         const list = await refreshProjects(typeof savedSelection.sid === 'string' ? savedSelection.sid : '');
-        if (disposed) return;
+        if (disposed || !list) return;
         initialListLoaded = true;
         const saved = savedSelection;
         const p = list.find(v => v.id === saved.pid) || list[0];
@@ -445,8 +460,6 @@ function App() {
       } catch (e: any) { if (!disposed) setError(e.message); }
       finally { initialListLoading = false; }
     }
-    void loadInitialProjects();
-    void loadProjectCatalog();
     function connect() {
       socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/events?view=thread`);
       socketRef.current = socket;
@@ -475,10 +488,14 @@ function App() {
             void loadProjectCatalog();
           }
           if (data.project) {
-            setProjects(current => mergeProjects(current, [data.project]));
+            const project: Project = data.project;
+            setProjects(current => mergeProjects(current, [project]));
+            setRecentThreadIds(current => new Set([...current, ...project.sessions.map(session => session.id)]));
             return;
           }
           if (data.removed) {
+            if (projectRequest.current) removedDuringProjectRequest.current.add(data.removed);
+            setRecentThreadIds(current => new Set([...current].filter(id => id !== data.removed)));
             if (selection.current.sid === data.removed) { historyVersion.current++; setSid(''); }
             setSearchResults(current => current.flatMap(p => {
               const sessions = p.sessions.filter(s => s.id !== data.removed);
@@ -493,8 +510,10 @@ function App() {
         }
         if (data.type === 'status') {
           setStatus(data);
+          const recovered = !ready && data.connected;
+          ready = data.connected;
+          if (!ready) clearTimeout(refreshTimer);
           if (data.connected) {
-            if (!initialListLoaded && !initialListLoading) void loadInitialProjects();
             const changed = previousRun !== undefined && previousRun !== data.runId;
             if (changed) {
               setApprovals([]); setQuestionHistory(''); setQuestionActivity(new Map());
@@ -504,6 +523,13 @@ function App() {
               hasHistory.current = false; historyCursor.current = null; setCursor(null);
               newerCursor.current = null;
               void refreshProjects().catch(e => setError(e.message));
+            }
+            if (recovered && !changed) {
+              if (previousRun !== undefined) scheduleProjects();
+              else {
+                void loadInitialProjects();
+                void loadProjectCatalog();
+              }
             }
             previousRun = data.runId;
             if (subscribedRun !== data.runId) {
@@ -616,6 +642,8 @@ function App() {
       };
       socket.onclose = event => {
         if (disposed) return;
+        ready = false;
+        clearTimeout(refreshTimer);
         setSocketConnected(false); setQuestionHistory(''); setInterruptedTurn(null);
         historyRequest.current?.abort(); historyRequest.current = null;
         if (event.code === 1008) { setUser(null); setItems([]); return; }
@@ -628,10 +656,18 @@ function App() {
       if (socket?.readyState === WebSocket.CLOSED) connect();
     }
     function disconnectOffline() { socket?.close(); }
+    const pollProjects = setInterval(scheduleProjects, 30_000);
+    document.addEventListener('visibilitychange', scheduleProjects);
+    window.addEventListener('focus', scheduleProjects);
+    window.addEventListener('pageshow', scheduleProjects);
     window.addEventListener('online', reconnectOnline);
     window.addEventListener('offline', disconnectOffline);
     connect(); return () => {
       disposed = true; clearTimeout(timer); clearTimeout(refreshTimer);
+      clearInterval(pollProjects);
+      document.removeEventListener('visibilitychange', scheduleProjects);
+      window.removeEventListener('focus', scheduleProjects);
+      window.removeEventListener('pageshow', scheduleProjects);
       window.removeEventListener('online', reconnectOnline);
       window.removeEventListener('offline', disconnectOffline);
       if (deltaFrame) cancelAnimationFrame(deltaFrame);
@@ -746,6 +782,7 @@ function App() {
       if (dialog.type === 'project') {
         if (!projectLocation) return;
         const { project: created } = await post('/projects', { ...projectLocation, modelSettings: newSessionModel });
+        setRecentThreadIds(current => new Set([...current, ...created.sessions.map((session: Session) => session.id)]));
         setCatalogIds(current => [created.id, ...current.filter(id => id !== created.id)]);
         setProjects(current => {
           const existing = current.find(project => project.id === created.id);
@@ -758,6 +795,7 @@ function App() {
         const result = await post(`/projects/${p.id}/sessions`, {
           name: status.capabilities?.renameThread === false ? undefined : dialogValue || '新会话', modelSettings: newSessionModel,
         });
+        setRecentThreadIds(current => new Set([...current, result.session.id]));
         setProjects(current => current.map(project => project.id === p.id
           ? { ...project, sessions: [result.session, ...project.sessions.filter(session => session.id !== result.session.id)] } : project));
         setPid(p.id); setSid(result.session.id); setDialog(null); if (isMobile) setSidebar(false);
