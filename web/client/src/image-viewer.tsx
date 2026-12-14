@@ -6,7 +6,7 @@ import './image-viewer.css';
 type View = { scale: number; x: number; y: number };
 const initialView: View = { scale: 1, x: 0, y: 0 };
 
-export function ImageViewer({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+export function ImageViewer({ src, alt, onClose, embedded, retry }: { src: string; alt: string; onClose: () => void; embedded?: boolean; retry?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -68,8 +68,8 @@ export function ImageViewer({ src, alt, onClose }: { src: string; alt: string; o
     }
   }
 
-  return createPortal(<dialog ref={dialog} className="image-viewer" aria-label={`图片预览：${alt}`}
-    onCancel={event => { event.preventDefault(); onClose(); }} onClose={onClose}
+  const content = <div className="image-viewer-content"
+    tabIndex={embedded ? 0 : undefined}
     onKeyDown={event => {
       if (event.key === '+' || event.key === '=') { event.preventDefault(); zoom(1.25); }
       if (event.key === '-') { event.preventDefault(); zoom(0.8); }
@@ -94,7 +94,7 @@ export function ImageViewer({ src, alt, onClose }: { src: string; alt: string; o
       <span aria-live="polite">{Math.round(view.scale * 100)}%</span>
       <button type="button" aria-label="放大图片" disabled={!loaded || view.scale === 5} onClick={() => zoom(1.25)}><ZoomIn size={20}/></button>
       <button type="button" aria-label="重置图片" disabled={!loaded} onClick={() => setView(initialView)}><RotateCcw size={20}/></button>
-      <button type="button" aria-label="关闭图片预览" autoFocus onClick={onClose}><X size={22}/></button>
+      {!embedded && <button type="button" aria-label="关闭图片预览" autoFocus onClick={onClose}><X size={22}/></button>}
     </div>
     <div ref={stage} className={'image-viewer-stage' + (view.scale > 1 ? ' zoomed' : '')}
       onDoubleClick={() => loaded && (view.scale > 1 ? setView(initialView) : zoom(2))}
@@ -108,9 +108,12 @@ export function ImageViewer({ src, alt, onClose }: { src: string; alt: string; o
       onPointerCancel={event => pointers.current.delete(event.pointerId)}
       onLostPointerCapture={event => pointers.current.delete(event.pointerId)}>
       {!loaded && !failed && <p role="status">正在加载原图…</p>}
-      {failed ? <p role="alert">图片加载失败，请关闭后重试。</p> : <img src={src} alt={alt} draggable={false}
+      {failed ? <p role="alert">图片加载失败。{retry ? <button onClick={retry}>重试</button> : '请关闭后重试。'}</p> : <img src={src} alt={alt} draggable={false}
         referrerPolicy="no-referrer" onLoad={() => setLoaded(true)} onError={() => { setLoaded(false); setFailed(true); }}
         style={{ visibility: loaded ? 'visible' : 'hidden', transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}/>}
     </div>
-  </dialog>, document.body);
+  </div>;
+  if (embedded) return content;
+  return createPortal(<dialog ref={dialog} className="image-viewer" aria-label={`图片预览：${alt}`}
+    onCancel={event => { event.preventDefault(); onClose(); }} onClose={onClose}>{content}</dialog>, document.body);
 }

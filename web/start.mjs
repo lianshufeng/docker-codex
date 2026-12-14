@@ -31,7 +31,7 @@ const viteCommand = process.platform === 'win32' ? 'node_modules/.bin/vite.cmd' 
 if (!await exists(viteCommand) || !await exists(installMarker) || (await readFile(installMarker,'utf8')) !== lockHash) {
   await command(['ci','--no-audit','--no-fund']); await writeFile(installMarker,lockHash,'utf8');
 }
-const sourceHash = await hashFiles(['package-lock.json','vite.config.mjs',...await filesIn('client')]);
+const sourceHash = await hashFiles(['package-lock.json','vite.config.mjs','tsconfig.json','preview.mjs',...await filesIn('client')]);
 const buildMarker = 'dist/.web-source-hash';
 if (!await exists('dist/index.html') || !await exists(buildMarker) || (await readFile(buildMarker,'utf8')) !== sourceHash) {
   await command(['run','build']); await writeFile(buildMarker,sourceHash,'utf8');

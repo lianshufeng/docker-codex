@@ -9,6 +9,8 @@ import { uploadFile } from './upload';
 import { MessageTime, TimeSeparator, TurnTime } from './conversation-time';
 import { duration, messageTime, separator, type ItemTiming, type TurnTiming } from './timing';
 import { Plus, Folder, FolderOpen, MessageSquare, LoaderCircle, PanelLeftClose, PanelLeftOpen, ArrowUp, Play, Square, ChevronDown, ChevronRight, Files, X, Download, Archive, Trash2, RefreshCw, LogOut, KeyRound, Settings2, ArrowLeft, Check, AlertCircle, Pencil, Terminal, Globe, File, FileText } from 'lucide-react';
+import { FileIcon } from './file-icon';
+const FilePreview = lazy(() => import('./file-preview'));
 import './style.css';
 import { ThemeSettings } from './theme-settings';
 import { TaskStatus, type TaskSummary } from './task-status';
@@ -99,6 +101,7 @@ function App() {
   const [approvals, setApprovals] = useState<any[]>([]), [filePath, setFilePath] = useState('');
   const [files, setFiles] = useState<ProjectFile[]>([]), [loadingFiles, setLoadingFiles] = useState(false);
   const [fileSelection, setFileSelection] = useState<string[]>([]), [fileMultiSelect, setFileMultiSelect] = useState(false);
+  const [preview, setPreview] = useState('');
   const [batchNotice, setBatchNotice] = useState('');
   const selectedNames = new Set(fileSelection);
   const selectedFiles = files.filter(file => selectedNames.has(file.name));
@@ -136,7 +139,7 @@ function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const drawer = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!drawerOpen || !user || dialog) return;
+    if (!drawerOpen || preview || !user || dialog) return;
     const previousFocus = document.activeElement as HTMLElement | null;
     drawer.current?.querySelector<HTMLButtonElement>('button')?.focus();
     function trapFocus(event: KeyboardEvent) {
@@ -148,7 +151,7 @@ function App() {
     }
     document.addEventListener('keydown', trapFocus);
     return () => { document.removeEventListener('keydown', trapFocus); previousFocus?.focus(); };
-  }, [drawerOpen, sidebar, user?.id, dialog]);
+  }, [drawerOpen, preview, sidebar, user?.id, dialog]);
   const [readingFiles, setReadingFiles] = useState(false);
   const reading = useRef(false);
   const [uploadProgress, setUploadProgress] = useState('');
@@ -768,7 +771,7 @@ function App() {
   }, [pid, sid, timingIds, socketConnected, status.connected, status.runId, running]);
   useLayoutEffect(() => {
     fileVersion.current++;
-    setFiles([]); exitSelection();
+    setFiles([]); exitSelection(); setPreview('');
     setDialog(current => current?.type.startsWith('delete-file') ? null : current);
   }, [filePanel, pid, filePath]);
   useEffect(() => { if (filePanel && pid) refreshFiles(); }, [filePanel, pid, sid, filePath, running]);
@@ -992,7 +995,7 @@ function App() {
   if (!user) return <main className="auth-page"><div className="auth-brand"><Logo/><strong>AI 助手</strong><span>Workspace</span></div><div className="auth-intro"><div className="eyebrow">YOUR IDEAS, IN MOTION</div><h1>从一个想法，<br/>到一个完成的项目。</h1><p>与你的 AI 助手 协作，让调研、文档和日常工作<br/>在一个专属空间里完成。</p><div className="auth-features"><span><Globe size={18}/> 浏览器调研</span><span><FileText size={18}/> 文档与报告</span><span><Terminal size={18}/> 代码与自动化</span></div><div className="auth-example"><span className="tiny-label">一个工作空间，无限可能</span><p>“整理最新资料，生成一份调研报告”</p><div><span className="dot"/> AI 助手 已准备好</div></div></div><section className="auth-card"><h2>{mode === 'login' ? '欢迎回来' : '创建你的账号'}</h2><p>{mode === 'login' ? '登录后继续共享项目与对话' : '登录后共享执行端工作空间'}</p><form onSubmit={authenticate}><label>账号<input name="username" autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required minLength={3} maxLength={40} placeholder="输入账号"/></label><label>密码<input name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={e => setPassword(e.target.value)} required minLength={8} maxLength={128} placeholder="至少 8 个字符"/></label>{error && <div role="alert" className="inline-error">{error}</div>}{notice && <div className="notice">{notice}</div>}<button className="primary auth-submit" disabled={busy}>{busy ? '正在处理…' : mode === 'login' ? '登录' : '注册并登录'}<ArrowUp size={17}/></button></form>{allowRegistration && <div className="auth-switch">{mode === 'login' ? '还没有账号？' : '已经有账号？'}<button onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); }}>{mode === 'login' ? '创建账号' : '返回登录'}</button></div>}<p className="auth-footnote">你的项目、对话与文件，始终有序。</p></section><div className="auth-theme"><ThemeSettings/></div><div className="auth-footer">AI ASSISTANT WORKSPACE <span>一个轻量、专注的协作空间</span></div></main>;
   return <div ref={app} className={'app ' + (!sidebar ? 'sidebar-hidden' : '')} onKeyDown={event => { if (event.key === 'Escape') {
     if (dialog) { if (!busy) setDialog(null); }
-    else if (drawerOpen && !fileMultiSelect) closeDrawer();
+    else if (drawerOpen && !preview && !fileMultiSelect) closeDrawer();
   } }}>
     {drawerOpen && <div className="mobile-backdrop" aria-hidden="true" onClick={closeDrawer}/>}
     {sidebar && <aside className="sidebar" aria-label="项目与会话" ref={isMobile ? drawer : undefined}><div className="sidebar-top"><div className="brand"><Logo small/><strong>AI 助手</strong></div><button className="icon-button" title="收起侧栏" aria-label="收起侧栏" onClick={() => setSidebar(false)}><PanelLeftClose size={18}/></button></div><button className="new-project" onClick={() => openDialog({ type: 'project', title: '新建项目' })}><Plus size={18}/> 新建项目</button><label className="sidebar-search"><span>搜索项目或会话</span><input type="search" aria-label="搜索项目或会话" placeholder="搜索项目或会话…" value={sessionQuery} onChange={event => { setSessionQuery(event.target.value); setRecentLimit(8); }}/></label><nav className="project-tree" aria-label="会话导航">
@@ -1052,6 +1055,10 @@ function App() {
     </div>
     <textarea ref={input} aria-label="发送消息" value={message} onChange={e => setMessage(e.target.value)} onPaste={pasteImages} placeholder={waitingForAnswer ? '请先在问题卡片中回答' : session ? '描述任务，或粘贴图片…' : '先创建一个项目和会话'} disabled={!session||busy||waitingForAnswer} onKeyDown={e => {if(!isMobile&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){submit(e)}}}/><div className="composer-bottom"><div className="composer-settings">{status.capabilities?.plan && session ? <button type="button" className="mode-button" disabled={running || busy} aria-pressed={planMode === true} onClick={() => setPlanMode(value => !value)}>{planMode ? '计划模式' : '普通模式'}</button> : <><span className="dot"/> AI 助手</>}{canPickModel && session && <SessionModelPicker {...sessionModels} disabled={!connected || running || busy} value={modelDraft} onChange={setModelDraft}/>}</div><div><input ref={fileInput} type="file" multiple hidden onChange={e => { addFiles(Array.from(e.target.files || [])); e.currentTarget.value = ''; }}/><button type="button" className="icon-button" title="添加文件（支持分块上传和断点续传）" aria-label="添加文件" disabled={!session||busy||readingFiles||!canFiles} onClick={() => fileInput.current?.click()}><Plus size={18}/></button><span className="enter-hint">{running?(canSteer?'追加到当前任务':'等待当前任务完成'):resumeTurnId?'Enter 继续任务':'Enter 发送 · Shift + Enter 换行'}</span>{running && <button type="button" className="stop-button" title="停止任务" aria-label="停止任务" onClick={stop}><Square size={14} fill="currentColor"/></button>}<button type="submit" className="send-button" aria-label={resumeTurnId?'继续任务':running?'追加要求':'发送消息'} title={resumeTurnId?'继续任务':undefined} disabled={!canSubmit}>{resumeTurnId?<Play size={18}/>:<ArrowUp size={18}/>}</button></div></div></form><div className="composer-note">AI 助手 可能会出错，请核对重要信息。<span>所有登录用户共享当前执行端</span></div></div>;
     }}</ComposerDraft></main>
+    {preview && project && <Suspense fallback={<div className="modal-backdrop" role="status">正在打开预览…</div>}>
+      <FilePreview projectId={pid} folder={filePath} files={files.filter(file => !file.directory)}
+        name={preview} select={setPreview} formatBytes={formatBytes}/>
+    </Suspense>}
     {filePanel && project && <aside className="file-panel" aria-label="项目文件" ref={isMobile ? drawer : undefined}>
       <div className="file-header"><strong>项目文件</strong><div>
         <button disabled={(!files.length && !fileMultiSelect) || busy} onClick={() => fileMultiSelect ? exitSelection() : setFileMultiSelect(true)}>{fileMultiSelect?'取消':'多选'}</button>
@@ -1066,7 +1073,7 @@ function App() {
         const toggle=()=>setFileSelection(current=>current.includes(file.name)?current.filter(name=>name!==file.name):[...current,file.name]);
         return <div className={'file-row '+(selected?'file-selected':'')} key={file.name} onClick={fileMultiSelect ? toggle : undefined}>
           {fileMultiSelect && <input type="checkbox" aria-label={'选择 '+file.name} checked={selected} onClick={e => e.stopPropagation()} onChange={toggle}/>}
-          <button className="file-name" tabIndex={fileMultiSelect ? -1 : 0} onClick={() => !fileMultiSelect && file.directory && setFilePath(relative)} title={file.name}>{file.directory?<Folder size={17}/>:<File size={17}/>}<span>{file.name}<small>{file.directory?'文件夹':formatBytes(file.size)}</small></span></button>
+          <button className="file-name" tabIndex={fileMultiSelect ? -1 : 0} onClick={() => !fileMultiSelect && (file.directory ? setFilePath(relative) : setPreview(file.name))} title={file.name}>{file.directory?<Folder size={17}/>:<FileIcon name={file.name}/>}<span>{file.name}<small>{file.directory?'文件夹':formatBytes(file.size)}</small></span></button>
           {!fileMultiSelect && <div>{!file.directory && <a title="下载文件" aria-label={'下载 '+file.name} href={`/api/projects/${pid}/download?path=${encodeURIComponent(relative)}`}><Download size={15}/></a>}<button title={file.directory?'删除文件夹':'删除文件'} disabled={busy||running} aria-label={'删除 '+file.name} onClick={() => openDialog({type:'delete-file',title:file.directory?'删除文件夹':'删除文件',project,file,relative})}><Trash2 size={14}/></button></div>}
         </div>;
       })}</div>

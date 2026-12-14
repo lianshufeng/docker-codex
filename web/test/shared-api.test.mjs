@@ -93,6 +93,40 @@ test('reply images support project paths and external absolute paths over RPC an
   }
 });
 
+test('preview restricts paths and serves active content as inert source', async t => {
+  const cwd = '/workspace/预览', bus = new EventEmitter();
+  bus.state = { runId: 'preview' };
+  const reads = [];
+  bus.rpc = async (method, {path: target}) => {
+    if (method === 'fs/getMetadata') return { isDirectory: true, isFile: true, isSymlink: target.endsWith('/link') };
+    assert.equal(method, 'fs/readFile');
+    reads.push(target);
+    return { dataBase64: Buffer.from('<script>test</script>').toString('base64') };
+  };
+  const app = express();
+  app.use(sharedApi(bus, {}, () => {}).router);
+  app.use((error, req, res, next) => res.sendStatus(error.status || 500));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/projects/${projectId(cwd)}`;
+  const preview = file => fetch(base + '/preview?path=' + encodeURIComponent(file));
+  for (const file of ['../x.html', '/tmp/x.txt', '.web-private.txt', 'x.zip', 'link/x.png']) {
+    assert.ok([400, 403].includes((await preview(file)).status), file);
+  }
+  assert.deepEqual(reads, []);
+  for (const file of ['页面.HTM', 'sub/code.js', 'main.css', 'sample.xml']) {
+    const result = await preview(file);
+    assert.match(result.headers.get('content-type'), /^text\/plain/);
+    assert.equal(result.headers.get('content-disposition'), 'inline');
+    assert.match(result.headers.get('content-security-policy'), /sandbox/);
+    assert.equal(await result.text(), '<script>test</script>');
+  }
+  assert.match((await preview('图.svg')).headers.get('content-security-policy'), /default-src 'none'/);
+  assert.match((await preview('movie.mp4')).headers.get('content-type'), /^video\/mp4/);
+  assert.match((await fetch(base + '/download?path=index.html')).headers.get('content-disposition'), /^attachment/);
+});
+
 test('file listing and batch removal validate every target and report partial failure', async t => {
   const cwd = 'E:\\工程', bus = new EventEmitter(), removed = [];
   let active = false;

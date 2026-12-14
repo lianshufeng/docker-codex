@@ -1,4 +1,5 @@
 import express from 'express';
+import { previewKind } from '../preview.mjs';
 import { externalUrl, formFields, validField } from '../elicitation.mjs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -698,12 +699,30 @@ export function sharedApi(bus, config, broadcast) {
     await Promise.all(Array.from({ length: Math.min(files.length, 6) }, loadMetadata));
     res.json({ files });
   });
-  async function download(req, res, image = false) {
+  async function download(req, res, mode = 'download') {
+    const image = mode === 'image';
     const value = String(req.query.path || '');
     const location = image ? imageLocation(root(req), value) : { root: root(req), relative: value };
     const { root: directory, relative } = location;
     const { target, stat } = await checkedPath(bus, directory, relative, { allowRoot: false });
     requireValue(stat.isFile, '请选择文件');
+    const name = relative.split('/').at(-1);
+    const kind = previewKind(name);
+    if (mode === 'preview') requireValue(kind !== 'unknown', '暂不支持预览此格式');
+    function headers() {
+      if (mode === 'preview') {
+        // Active documents are always served as plain source. Only the isolated viewer renders HTML.
+        const binary = ['image', 'video', 'audio', 'pdf'].includes(kind);
+        res.type(binary ? path.extname(name) : 'text/plain; charset=utf-8');
+        res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        res.setHeader('Content-Security-Policy', kind === 'pdf' ? "frame-ancestors 'self'" :
+          "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'");
+      } else if (image) {
+        requireValue(/\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(relative), '图片格式无效');
+        res.type(path.extname(relative));
+      } else res.attachment(name);
+    }
     if (transport?.limits()) {
       const file = await transfer(req, { op: 'open', root: directory, relative });
       let start = 0, end = file.size - 1;
@@ -720,10 +739,7 @@ export function sharedApi(bus, config, broadcast) {
         }
         res.status(206); res.setHeader('Content-Range', `bytes ${start}-${end}/${file.size}`);
       }
-      if (image) {
-        requireValue(/\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(relative), '图片格式无效');
-        res.type(path.extname(relative));
-      } else res.attachment(relative.split('/').at(-1));
+      headers();
       res.setHeader('Content-Length', Math.max(0, end - start + 1));
       if (req.method === 'HEAD') return res.end();
       for (let offset = start; offset <= end && !res.destroyed; offset += chunkBytes) {
@@ -738,10 +754,7 @@ export function sharedApi(bus, config, broadcast) {
     }
     const { dataBase64 } = await bus.rpc('fs/readFile', { path: target });
     const bytes = Buffer.from(dataBase64, 'base64');
-    if (image) {
-      requireValue(/\.(png|jpe?g|gif|webp|bmp|avif)$/i.test(relative), '图片格式无效');
-      res.type(path.extname(relative));
-    } else res.attachment(relative.split('/').at(-1));
+    headers();
     res.send(bytes);
   }
   async function thumbnail(req, res) {
@@ -786,7 +799,8 @@ export function sharedApi(bus, config, broadcast) {
     res.type('webp').send(preview);
   }
   router.get('/projects/:pid/download', (req, res) => download(req, res));
-  router.get('/projects/:pid/image', (req, res) => download(req, res, true));
+  router.get('/projects/:pid/image', (req, res) => download(req, res, 'image'));
+  router.get('/projects/:pid/preview', (req, res) => download(req, res, 'preview'));
   router.get('/projects/:pid/thumbnail', thumbnail);
   router.delete('/projects/:pid/files', async (req, res) => {
     await admissions.run('tasks', async () => {
