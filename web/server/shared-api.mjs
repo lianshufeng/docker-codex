@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { FileTransport, chunkBytes, checksum } from './file-transport.mjs';
 import { Locks, HttpError, requireValue, displayName } from './storage.mjs';
 import { decodeImages, decodeFiles } from './images.mjs';
-import { absolute, projectId, projectOf, sessionOf, listThreadPage, listThreads, checkedPath, imageLocation, projectOptions, linuxProjectPath } from './app-workspace.mjs';
+import { absolute, childPath, projectId, projectOf, sessionOf, listThreadPage, listThreads, checkedPath, imageLocation, projectOptions, linuxProjectPath } from './app-workspace.mjs';
 import { historyPage } from './history-page.mjs';
 import { projectCatalog } from './project-catalog.mjs';
 import { modelCatalog } from './model-catalog.mjs';
@@ -672,7 +672,31 @@ export function sharedApi(bus, config, broadcast) {
     const { target, stat } = await checkedPath(bus, root(req), String(req.query.path || ''));
     requireValue(stat.isDirectory, '不是目录');
     const { entries } = await bus.rpc('fs/readDirectory', { path: target });
-    res.json({ files: entries.filter(e => !e.fileName.startsWith('.web-')).map(e => ({ name: e.fileName, directory: e.isDirectory, size: null })) });
+    const files = entries.filter(e => !/^\.web-/i.test(e.fileName)).map(e => ({
+      name: e.fileName, directory: e.isDirectory, size: null, modifiedAt: null
+    }));
+    const queue = files.values();
+    async function loadMetadata() {
+      for (const file of queue) {
+        if (res.destroyed) return;
+        try {
+          const metadata = await bus.rpc('fs/getMetadata', { path: childPath(target, file.name) });
+          if (metadata.isSymlink) continue;
+          file.modifiedAt = metadata.modifiedAtMs ?? null;
+          if (!metadata.isFile) continue;
+          if (Number.isSafeInteger(metadata.size)) file.size = metadata.size;
+          else if (transport?.limits()) {
+            const relative = [req.query.path, file.name].filter(Boolean).join('/');
+            file.size = (await transfer(req, { op: 'open', relative })).size;
+          }
+        } catch (error) {
+          if (error.status === 503 || error.status === 504 || !bus.ready()) throw error;
+          // A disappearing or inaccessible entry must not hide its siblings.
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(files.length, 6) }, loadMetadata));
+    res.json({ files });
   });
   async function download(req, res, image = false) {
     const value = String(req.query.path || '');
@@ -767,6 +791,31 @@ export function sharedApi(bus, config, broadcast) {
   router.delete('/projects/:pid/files', async (req, res) => {
     await admissions.run('tasks', async () => {
       await idle(root(req));
+      if (req.body?.paths !== undefined) {
+        const { paths } = req.body;
+        requireValue(Array.isArray(paths) && paths.length && new Set(paths).size === paths.length, '删除列表无效');
+        const targets = [];
+        for (const value of paths) {
+          requireValue(typeof value === 'string' && value.split('/').every(Boolean) &&
+            path.posix.dirname(value) === path.posix.dirname(paths[0]), '只能选择同一目录下的项目');
+          const { target, stat } = await checkedPath(bus, root(req), value, { allowRoot: false });
+          targets.push({ target, value, directory: stat.isDirectory });
+        }
+        const deleted = [], failed = [];
+        for (const { target, value, directory } of targets) {
+          try {
+            await bus.rpc('fs/remove', { path: target, recursive: directory, force: false });
+            deleted.push(value);
+          } catch (error) {
+            if (error.status === 503 || !bus.ready()) {
+              failed.push(...paths.slice(deleted.length + failed.length));
+              break;
+            }
+            failed.push(value);
+          }
+        }
+        return res.json({ ok: !failed.length, deleted, failed });
+      }
       const { target } = await checkedPath(bus, root(req), String(req.query.path || ''), { allowRoot: false });
       await bus.rpc('fs/remove', { path: target, recursive: true, force: false }); res.json({ ok: true });
     });

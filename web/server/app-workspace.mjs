@@ -71,6 +71,10 @@ export function linuxProjectPath(name) {
   return `/workspace/${name}`;
 }
 
+export function childPath(parent, name) {
+  requireValue(!name.includes('/') && parts(name).length === 1, '文件名称无效');
+  return pathApi(parent).join(parent, name);
+}
 function parts(relative) {
   requireValue(typeof relative === 'string' && !relative.includes('\\') && !relative.startsWith('/'), '文件路径无效');
   const names = relative.split('/').filter(Boolean);

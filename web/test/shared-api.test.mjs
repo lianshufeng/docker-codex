@@ -93,6 +93,48 @@ test('reply images support project paths and external absolute paths over RPC an
   }
 });
 
+test('file listing and batch removal validate every target and report partial failure', async t => {
+  const cwd = 'E:\\工程', bus = new EventEmitter(), removed = [];
+  let active = false;
+  bus.state = { runId: 'files' };
+  bus.ready = () => true;
+  bus.rpc = async (method, params) => {
+    if (method === 'thread/list') return { data: active ? [{ id: 'busy', status: { type: 'active' } }] : [] };
+    if (method === 'fs/readDirectory') return { entries: ['空.txt', '目录', '.web-hidden'].map(fileName =>
+      ({ fileName, isDirectory: fileName === '目录' })) };
+    const name = path.win32.basename(params.path);
+    if (method === 'fs/getMetadata') {
+      assert.ok(!params.path.includes('/'));
+      return { isFile: name === '空.txt', isDirectory: name !== '空.txt', isSymlink: name === '链接',
+        modifiedAtMs: 1710000000000, size: 0 };
+    }
+    assert.equal(method, 'fs/remove');
+    removed.push([name, params.recursive]);
+    if (name === '目录') throw new Error('占用中');
+  };
+  const app = express();
+  app.use(express.json(), sharedApi(bus, {}, () => {}).router);
+  app.use((error, req, res, next) => res.sendStatus(error.status || 500));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise(resolve => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/projects/${projectId(cwd)}/files`;
+  const remove = paths => fetch(url, { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths }) });
+  const { files } = await (await fetch(url)).json();
+  assert.deepEqual(files.map(file => [file.name, file.size, file.modifiedAt]),
+    [['空.txt', 0, 1710000000000], ['目录', null, 1710000000000]]);
+  active = true;
+  assert.equal((await remove(['空.txt'])).status, 409);
+  active = false;
+  assert.equal((await remove(['空.txt', '链接'])).status, 403);
+  assert.equal((await remove(['空.txt', '../目录'])).status, 400);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(await (await remove(['目录', '空.txt'])).json(),
+    { ok: false, deleted: ['空.txt'], failed: ['目录'] });
+  assert.deepEqual(removed, [['目录', true], ['空.txt', false]]);
+});
+
 test('paged projects fetch one upstream page and restore the selected session separately', async () => {
   const bus = new EventEmitter();
   bus.state = { runId: 'test', state: 'ready' };

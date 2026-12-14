@@ -74,3 +74,16 @@
 .user-input-request label{display:grid;gap:8px}
 .user-input-request select,.user-input-request input:not([type=hidden]):not([type=checkbox]){width:100%;min-width:0;min-height:36px;padding:6px 8px;color:inherit;background:var(--surface,#222);border:1px solid var(--border-strong,#666);border-radius:6px}
 .user-input-request .elicitation-choice{display:flex;align-items:center;min-height:30px}
+.file-header>div,.file-select-bar,.file-select-bar label,.file-batch-footer,.file-batch-footer button{display:flex;align-items:center;gap:6px}
+.file-header button,.file-name span,.file-select-bar,.file-batch-footer,.files-foot{font-size:12px}
+.file-name svg{flex:none}
+.file-name small,.folder-note{font-size:11px;font-variant-numeric:tabular-nums;color:var(--text-muted,#aaa)}
+.file-select-bar,.file-batch-footer{justify-content:space-between;padding:10px 14px;color:var(--text-secondary,#bbb);border-top:1px solid var(--border,#303030)}
+.file-select-bar label,.file-panel input,.file-row:has(input){cursor:pointer}
+.file-panel input[type=checkbox]{width:16px;height:16px;margin:0 6px;accent-color:var(--accent,#79aaff)}
+.file-row.file-selected{background:var(--surface-selected,#353c47);color:var(--text,#eee)}
+.file-selected .file-name{color:inherit}
+.file-batch-footer button{padding:9px 12px;white-space:nowrap}
+.folder-note{text-align:center;padding-bottom:10px}
+.delete-list{max-height:30vh;overflow:auto;overflow-wrap:anywhere;padding-left:20px}
+@media(max-width:800px){.file-select-bar label,.file-batch-footer button{min-height:44px}.file-name span{font-size:14px}.file-name small{font-size:12px}}
