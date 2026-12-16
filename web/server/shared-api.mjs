@@ -37,8 +37,11 @@ export function sharedApi(bus, config, broadcast) {
   const catalogPage = projectCatalog(bus, listedSession);
   const models = modelCatalog(bus, config.modelProviders);
   const metrics = taskStatus((sessionId, summary) => broadcast(null, { type: 'task-status', sessionId, summary }));
+  const goalCapabilities = () => ({
+    read: bus.supports('thread/goal/get'), update: bus.supports('thread/goal/set'), clear: bus.supports('thread/goal/clear'),
+  });
   const capabilities = () => ({ steer: bus.supports('turn/steer'), plan: bus.supports('config/read') && bus.supports('turn/start'),
-    models: models.supported(),
+    models: models.supported(), goals: goalCapabilities(),
     renameThread: bus.supports('thread/name/set'), archiveThread: bus.supports('thread/archive'), deleteProject: bus.supports('thread/delete'),
     files: bus.supports('fs/readDirectory') && bus.supports('fs/readFile'), shared: true,
     fileTransfer: transport?.limits(), maxFileBytes: transport?.limits() ? transport.limits().maxFileBytes : null });
@@ -59,6 +62,10 @@ export function sharedApi(bus, config, broadcast) {
     const params = message.params || {}, id = params.threadId || params.thread?.id;
     if (message.method === 'serverRequest/resolved') approvals.delete(String(params.requestId));
     if (!id) return;
+    if (['thread/goal/updated', 'thread/goal/cleared'].includes(message.method)) {
+      broadcast(null, { type: 'goal-changed', sessionId: id });
+      return;
+    }
     metrics.event(id, message.method, params);
     if (message.method === 'turn/started') reservations.set(id, params.turn.id);
     if (message.method === 'turn/completed') {
@@ -612,6 +619,43 @@ export function sharedApi(bus, config, broadcast) {
         }
         throw error;
       }
+    });
+  });
+  const goalPath = '/projects/:pid/sessions/:sid/goal';
+  const readGoal = threadId => bus.rpc('thread/goal/get', { threadId }, 5000);
+  router.get(goalPath, async (req, res) => {
+    const t = await thread(req);
+    if (goalCapabilities().read) {
+      try { return res.json(await readGoal(t.id)); }
+      catch (error) {
+        if (error.rpcCode !== -32601 && !/goals? feature is disabled/i.test(error.message)) throw error;
+      }
+    }
+    res.json({ goal: null });
+  });
+  router.patch(goalPath, async (req, res) => {
+    const { action, objective, expected } = req.body ?? {};
+    requireValue(['pause', 'resume', 'edit', 'clear'].includes(action), '目标操作无效');
+    if (action === 'edit') requireValue(typeof objective === 'string' && objective.trim(), '请输入目标内容');
+    const supported = goalCapabilities();
+    if (!supported.read || !(action === 'clear' ? supported.clear : supported.update)) {
+      throw new HttpError(501, '当前执行端不支持此目标操作');
+    }
+    await locks.run(req.params.sid, async () => {
+      const t = await thread(req);
+      const { goal } = await readGoal(t.id);
+      if (!goal || !expected || ['createdAt', 'objective', 'status'].some(key => goal[key] !== expected[key])) {
+        throw new HttpError(409, '目标已变化，请重新查看后操作');
+      }
+      if (action === 'clear') {
+        await bus.rpc('thread/goal/clear', { threadId: t.id, origin: 'user' }, 5000);
+        res.json({ goal: null });
+      } else {
+        if (action === 'resume' && t.status?.type === 'notLoaded') await resumeThread(t, 10000);
+        const changes = action === 'edit' ? { objective: objective.trim() } : { status: action === 'pause' ? 'paused' : 'active' };
+        res.json(await bus.rpc('thread/goal/set', { threadId: t.id, origin: 'user', ...changes }, 5000));
+      }
+      broadcast(null, { type: 'goal-changed', sessionId: t.id });
     });
   });
   router.post('/projects/:pid/sessions/:sid/stop', async (req, res) => {

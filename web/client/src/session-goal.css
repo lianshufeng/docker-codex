@@ -1,0 +1,89 @@
+.session-goal {
+  display: flex;
+  width: 100%;
+  flex: none;
+  margin: 0 auto 4px;
+  padding: 0 6px;
+  border: 1px solid var(--border, #3b3b3b);
+  border-radius: 10px;
+  background: var(--surface, #242424);
+  font-size: 12px;
+}
+.session-goal-trigger, .session-goal-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.session-goal-trigger {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  text-align: left;
+}
+.session-goal-trigger > :not(.session-goal-objective) { flex: none; }
+.session-goal-objective {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary, #aaa);
+}
+.session-goal-time { color: var(--text-secondary, #aaa); }
+.session-goal-shortcuts button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+.session-goal button:disabled { opacity: .5; }
+.session-goal button:hover:not(:disabled, .primary) { background: var(--surface-raised, #303030); }
+.session-goal-dialog {
+  width: min(480px, calc(100% - 24px));
+  max-height: min(85dvh, var(--mobile-viewport-height, 85dvh));
+  padding: 16px;
+  overflow: auto;
+  color: var(--text, #eee);
+  background: var(--surface, #242424);
+  border: 1px solid var(--border-strong, #494949);
+  border-radius: 14px;
+}
+.session-goal-dialog::backdrop { background: #0008; }
+.session-goal-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.session-goal-dialog h2 { margin: 0; font-size: 16px; }
+.session-goal-dialog p { margin: 12px 0; overflow-wrap: anywhere; }
+.session-goal-description { white-space: pre-wrap; }
+.session-goal-dialog textarea {
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px;
+  border: 1px solid var(--border-strong, #494949);
+  border-radius: 6px;
+  background: var(--surface-raised, #303030);
+  color: inherit;
+  font: inherit;
+}
+.session-goal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.session-goal-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border, #3b3b3b);
+  border-radius: 6px;
+}
+@media (max-width: 800px) {
+  .composer-wrap:has(> .session-goal) { max-height: calc(var(--composer-limit) + 50px); }
+  .session-goal-shortcuts { display: none; }
+  .session-goal-trigger, .session-goal-actions button { min-height: 44px; }
+  .session-goal-dialog {
+    inset: auto 0 max(0px, calc(100dvh - var(--mobile-viewport-height, 100dvh)));
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+    border-radius: 14px 14px 0 0;
+  }
+  .session-goal-dialog textarea { font-size: 16px; }
+}

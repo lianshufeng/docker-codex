@@ -14,6 +14,7 @@ const FilePreview = lazy(() => import('./file-preview'));
 import './style.css';
 import { ThemeSettings } from './theme-settings';
 import { TaskStatus, type TaskSummary } from './task-status';
+import { SessionGoal } from './session-goal';
 import { NewSessionModelPicker, SessionModelPicker, useModelCatalog, type ModelSettings, type NewSessionModel } from './model-picker';
 import './images.css';
 import './chat-scroll.css';
@@ -93,6 +94,7 @@ function App() {
   const sidebar = isMobile ? mobileSidebar : desktopSidebar;
   const drawerOpen = isMobile && (sidebar || (filePanel && Boolean(pid)));
   const [status, setStatus] = useState<any>({ connected: false, state: 'connecting' });
+  const [goalRevision, setGoalRevision] = useState(0);
   const [items, setItems] = useState<Item[]>([]), [running, setRunning] = useState(false), [loadingHistory, setLoadingHistory] = useState(false), [cursor, setCursor] = useState<string | null>(null);
   const [turnTimes, setTurnTimes] = useState<{ sid: string; turns: Record<string, TurnTiming> }>({ sid: '', turns: {} });
   const [taskSummary, setTaskSummary] = useState<{ sid: string; runId?: string; summary: TaskSummary | null }>();
@@ -573,12 +575,17 @@ function App() {
         if (data.type === 'subscribed') {
           if (data.threadId && data.threadId === selection.current.sid) {
             setTaskSummary({ sid: data.threadId, runId: subscribedRun, summary: data.summary ?? null });
+            setGoalRevision(value => value + 1);
             void loadHistory(false, true);
           }
           return;
         }
         if (data.type === 'task-status') {
           if (data.sessionId === selection.current.sid) setTaskSummary({ sid: data.sessionId, runId: subscribedRun, summary: data.summary });
+          return;
+        }
+        if (data.type === 'goal-changed') {
+          if (data.sessionId === selection.current.sid) setGoalRevision(value => value + 1);
           return;
         }
         if (data.type === 'question-activity') {
@@ -1049,7 +1056,10 @@ function App() {
         event.preventDefault();
         if (canSubmit) void send(event, message, () => setMessage(''), running, resumeTurnId);
       };
-      return <div className="composer-wrap">{uploadProgress && <div className="notice" role="status">正在上传 {uploadProgress}，失败后重新选择文件可续传</div>}<form className="composer" onSubmit={submit}>
+      return <div className="composer-wrap">{uploadProgress && <div className="notice" role="status">正在上传 {uploadProgress}，失败后重新选择文件可续传</div>}
+      {session && status.capabilities?.goals?.read && <SessionGoal key={JSON.stringify([pid, sid, status.runId])}
+        url={sessionUrl() + '/goal'} api={api} connected={connected} revision={goalRevision} capabilities={status.capabilities.goals} reportError={setError}/>}
+      <form className="composer" onSubmit={submit}>
     <div className="composer-extra">{session && <TaskStatus key={sid} summary={taskSummary?.sid === sid && taskSummary.runId === status.runId ? taskSummary.summary : null} running={running} connected={connected} waiting={approvals.some(request => request.params?.isBlocking !== false)}/>}
     {images.length > 0 && <div className="image-attachments">{images.map((file,index) => <div className="image-attachment" key={index} title={`${file.name} · ${formatBytes(file.size)}`}>{file.image ? <img src={file.data} alt={`待发送图片 ${index+1}`}/> : <div className="file-attachment"><FileText size={22}/><span>{file.name}<small>{formatBytes(file.size)}</small></span></div>}<button type="button" aria-label={`移除${file.image ? '图片' : '附件'} ${index+1}`} disabled={busy} onClick={() => setImages(current => current.filter((_,i) => i !== index))}><X size={14}/></button></div>)}</div>}
     </div>

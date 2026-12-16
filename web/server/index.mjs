@@ -39,7 +39,7 @@ function broadcast(uid, message) {
   }
   for (const socket of sockets) {
     if (uid && socket.uid !== uid) continue;
-    if (message.type === 'task-status' && socket.threadId !== message.sessionId) continue;
+    if (['task-status', 'goal-changed'].includes(message.type) && socket.threadId !== message.sessionId) continue;
     const payload = !socket.scoped ? data : message.type === 'rpc' && socket.threadId !== message.sessionId ? activity : scopedData;
     if (!payload) continue;
     try {
