@@ -257,10 +257,16 @@ export function sharedApi(bus, config, broadcast) {
     res.json({ projects, nextCursor: page?.nextCursor ?? null });
   });
   router.get('/projects/:pid/sessions', async (req, res) => {
-    const cwd = root(req);
-    const threads = await listThreads(bus, { cwd, sortKey: 'updated_at' });
-    const sessions = threads.filter(t => t.cwd && projectId(t.cwd) === req.params.pid).map(listedSession);
-    res.json({ sessions });
+    const canonical = root(req);
+    const cwd = req.query.cwd ?? canonical;
+    requireValue(projectId(cwd) === req.params.pid, '目录标识无效');
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+    const generation = bus.state?.runId;
+    const page = await listThreadPage(bus, { cwd, sortKey: 'updated_at', limit: 20, cursor });
+    if (generation !== bus.state?.runId) throw new HttpError(503, '执行端连接已变化，请刷新列表');
+    if (cursor && page.nextCursor === cursor) throw new HttpError(502, '执行端重复返回同一个会话分页游标');
+    const sessions = page.data.filter(t => t.cwd && projectId(t.cwd) === req.params.pid).map(listedSession);
+    res.json({ sessions, nextCursor: page.nextCursor ?? null });
   });
   async function create(cwd, name, settings) {
     if (deletingProjects.has(projectId(cwd))) throw new HttpError(409, '项目正在删除，请稍后重试');

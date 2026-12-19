@@ -237,6 +237,42 @@ test('project catalog pages ten distinct directories independently of session pa
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
+test('expanded project reads one session page at a time and passes the upstream cursor', async () => {
+  const bus = new EventEmitter();
+  bus.state = { runId: 'test' };
+  bus.supports = () => false;
+  const cwd = 'E:\\工作目录\\项目';
+  const threads = Array.from({ length: 45 }, (_, i) => ({ id: String(i), cwd, updatedAt: 45 - i }));
+  const cursors = [];
+  bus.rpc = async (method, params) => {
+    assert.equal(method, 'thread/list');
+    assert.equal(params.cwd, cwd);
+    assert.equal(params.sortKey, 'updated_at');
+    assert.equal(params.limit, 20);
+    cursors.push(params.cursor);
+    const start = Number(params.cursor || 0), end = start + params.limit;
+    return { data: threads.slice(start, end), nextCursor: end < threads.length ? String(end) : null };
+  };
+  const app = express();
+  app.use(sharedApi(bus, {}, () => {}).router);
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise(resolve => server.once('listening', resolve));
+    const url = new URL(`http://127.0.0.1:${server.address().port}/projects/${projectId(cwd)}/sessions`);
+    url.searchParams.set('cwd', cwd);
+    const received = [];
+    for (const size of [20, 20, 5]) {
+      const { sessions, nextCursor } = await (await fetch(url)).json();
+      assert.equal(sessions.length, size);
+      received.push(...sessions.map(s => s.id));
+      assert.deepEqual(cursors, [undefined, '20', '40'].slice(0, Math.ceil(received.length / 20)));
+      assert.equal(nextCursor, received.length < threads.length ? String(received.length) : null);
+      if (nextCursor) url.searchParams.set('cursor', nextCursor);
+    }
+    assert.deepEqual(received, threads.map(t => t.id));
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
 test('retrying an accepted message does not start or steer a second turn', async () => {
   const bus = new EventEmitter();
   bus.state = { runId: 'test', state: 'ready' };
