@@ -27,11 +27,14 @@
 }
 
 .model-settings select[aria-label="模型"] {
-  max-width: min(15rem, 48vw);
+  width: min(15rem, 48vw);
+  flex: 0 1 min(15rem, 48vw);
   text-overflow: ellipsis;
 }
 
+.model-settings select[aria-label="思考强度"] { width: 7rem; }
+
 .model-settings .model-refresh { padding: 4px; }
-.model-settings small { color: var(--text-muted, #aaa); }
+.model-settings { flex-wrap: nowrap; }
 .new-session-model select { width: 100%; }
 .new-session-model button { font-size: .8rem; text-decoration: underline; }

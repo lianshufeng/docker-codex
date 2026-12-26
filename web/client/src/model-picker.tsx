@@ -47,8 +47,9 @@ export function SessionModelPicker({ catalog, failed, refresh, disabled, value, 
   const currentEffort = catalog?.current.effort;
   const effort = value ? value.effort ?? model?.defaultEffort : currentEffort ?? model?.defaultEffort;
   const stale = Boolean(value && (!model || value.effort && !model.efforts.includes(value.effort)));
-  return <span className="model-settings">
-    <select aria-label="模型" title={model?.name || current || '模型'} disabled={disabled || !models.length}
+  const status = failed || catalog?.incomplete || stale ? '模型目录不可用或已变更，请刷新' : catalog?.limited ? '当前执行端暂不支持此会话的模型切换' : undefined;
+  return <span className="model-settings" title={status} aria-label={status}>
+    <select aria-label="模型" title={model?.name || current || (catalog ? '执行端默认模型' : '正在加载模型目录…')} disabled={disabled || !models.length}
       value={value?.model && model ? value.model : ''} onChange={event => {
         if (!event.target.value) return onChange(undefined);
         const next = models.find(option => option.id === event.target.value);
@@ -66,8 +67,6 @@ export function SessionModelPicker({ catalog, failed, refresh, disabled, value, 
     </select>
     <button type="button" className="icon-button model-refresh" aria-label="刷新模型列表" title="刷新模型列表"
       disabled={disabled} onClick={() => { onChange(undefined); refresh(); }}><RefreshCw size={13}/></button>
-    {(failed || catalog?.incomplete || stale) && <small role="status">模型目录不可用或已变更，请刷新</small>}
-    {catalog?.limited && <small role="status">当前执行端暂不支持此会话的模型切换</small>}
   </span>;
 }
 

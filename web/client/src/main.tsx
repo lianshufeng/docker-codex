@@ -186,6 +186,7 @@ function App() {
   function exitSelection() { setBatchNotice(''); setFileMultiSelect(false); setFileSelection([]); }
 
   const drafts = useRef(new Map<string, string>());
+  const seenSuggestionTurns = useRef(new Map<string, string>());
   const questionDrafts = useRef(new Map<string, QuestionDraft>());
   const [questionActivity, setQuestionActivity] = useState(new Map<string, { waiting?: boolean; async?: boolean }>());
   const [questionHistory, setQuestionHistory] = useState('');
@@ -313,7 +314,7 @@ function App() {
     if (more) params.set('cursor', more);
     setProjectLoading(true);
     try {
-      const result = await api('/projects?' + params, { signal: request.signal });
+    const result = await api('/projects?' + params, { signal: request.signal });
       if (request.signal.aborted || version !== projectsVersion.current) return;
       const projects = (result.projects as Project[]).flatMap(project => {
         const sessions = project.sessions.filter(session => !removed.has(session.id));
@@ -505,6 +506,7 @@ function App() {
     setTabUnread(false);
     if (!user) return;
     drafts.current.clear();
+    seenSuggestionTurns.current.clear();
     pendingSend.current.clear();
     const userId = user.id;
     let savedSelection: { pid?: string; sid?: string } = {};
@@ -1123,22 +1125,26 @@ function App() {
       const hasContent = Boolean(message.trim() || images.length);
       const currentTurn = latestTurn?.sid === sid && latestTurn.runId === status.runId ? latestTurn : null;
       const resumeTurnId = !hasContent && !running && currentTurn?.status === 'interrupted' ? currentTurn.id : undefined;
+      const suggestionTurn = session && connected && !running && !busy && !waitingForAnswer && status.capabilities?.nextPrompt &&
+        currentTurn?.status === 'completed' ? currentTurn.id : undefined;
       const canSubmit = Boolean((hasContent || resumeTurnId) && session && connected && !busy && !readingFiles && !waitingForAnswer && (!running || canSteer));
       const submit = (event: React.FormEvent) => {
         event.preventDefault();
         if (canSubmit) void send(event, message, () => setMessage(''), running, resumeTurnId);
       };
-      return <div className="composer-wrap">{uploadProgress && <div className="notice" role="status">正在上传 {uploadProgress}，失败后重新选择文件可续传</div>}
+      return <NextPrompt scope={suggestionTurn ? JSON.stringify([sid, status.runId, suggestionTurn]) : null}
+        sessionId={sid} seenTurns={seenSuggestionTurns.current} isMobile={isMobile} message={message} setMessage={setMessage}
+        generate={signal => api(sessionUrl() + '/next-prompt', { method: 'POST', body: JSON.stringify({ turnId: suggestionTurn }), signal })}>
+        {(suggestionButton, suggestionFeedback) => <div className="composer-wrap">{uploadProgress && <div className="notice" role="status">正在上传 {uploadProgress}，失败后重新选择文件可续传</div>}
       {session && status.capabilities?.goals?.read && <SessionGoal key={JSON.stringify([pid, sid, status.runId])}
         url={sessionUrl() + '/goal'} api={api} connected={connected} revision={goalRevision} capabilities={status.capabilities.goals} reportError={setError}/>}
       <form className="composer" onSubmit={submit}>
     <div className="composer-extra">{session && <TaskStatus key={sid} summary={taskSummary?.sid === sid && taskSummary.runId === status.runId ? taskSummary.summary : null} running={running} connected={connected} waiting={approvals.some(request => request.params?.isBlocking !== false)}/>}
     {images.length > 0 && <div className="image-attachments">{images.map((file,index) => <div className="image-attachment" key={index} title={`${file.name} · ${formatBytes(file.size)}`}>{file.image ? <img src={file.data} alt={`待发送图片 ${index+1}`}/> : <div className="file-attachment"><FileText size={22}/><span>{file.name}<small>{formatBytes(file.size)}</small></span></div>}<button type="button" aria-label={`移除${file.image ? '图片' : '附件'} ${index+1}`} disabled={busy} onClick={() => setImages(current => current.filter((_,i) => i !== index))}><X size={14}/></button></div>)}</div>}
     </div>
-    {session && connected && !running && !busy && !waitingForAnswer && status.capabilities?.nextPrompt && currentTurn?.status === 'completed' &&
-      <NextPrompt key={JSON.stringify([sid, status.runId, currentTurn.id])} message={message} setMessage={setMessage}
-        generate={signal => api(sessionUrl() + '/next-prompt', { method: 'POST', body: JSON.stringify({ turnId: currentTurn.id }), signal })}/>}
-    <textarea ref={input} aria-label="发送消息" value={message} onChange={e => setMessage(e.target.value)} onPaste={pasteImages} placeholder={waitingForAnswer ? '请先在问题卡片中回答' : session ? '描述任务，或粘贴图片…' : '先创建一个项目和会话'} disabled={!session||busy||waitingForAnswer} onKeyDown={e => {if(!isMobile&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){submit(e)}}}/><div className="composer-bottom"><div className="composer-settings">{status.capabilities?.plan && session ? <button type="button" className="mode-button" disabled={running || busy} aria-pressed={planMode === true} onClick={() => setPlanMode(value => !value)}>{planMode ? '计划模式' : '普通模式'}</button> : <><span className="dot"/> AI 助手</>}{canPickModel && session && <SessionModelPicker {...sessionModels} disabled={!connected || running || busy} value={modelDraft} onChange={setModelDraft}/>}</div><div><input ref={fileInput} type="file" multiple hidden onChange={e => { addFiles(Array.from(e.target.files || [])); e.currentTarget.value = ''; }}/><button type="button" className="icon-button" title="添加文件（支持分块上传和断点续传）" aria-label="添加文件" disabled={!session||busy||readingFiles||!canFiles} onClick={() => fileInput.current?.click()}><Plus size={18}/></button><span className="enter-hint">{running?(canSteer?'追加到当前任务':'等待当前任务完成'):resumeTurnId?'Enter 继续任务':'Enter 发送 · Shift + Enter 换行'}</span>{running && <button type="button" className="stop-button" title="停止任务" aria-label="停止任务" onClick={stop}><Square size={14} fill="currentColor"/></button>}<button type="submit" className="send-button" aria-label={resumeTurnId?'继续任务':running?'追加要求':'发送消息'} title={resumeTurnId?'继续任务':undefined} disabled={!canSubmit}>{resumeTurnId?<Play size={18}/>:<ArrowUp size={18}/>}</button></div></div></form><div className="composer-note">AI 助手 可能会出错，请核对重要信息。<span>所有登录用户共享当前执行端</span></div></div>;
+    {suggestionFeedback}
+    <textarea ref={input} aria-label="发送消息" value={message} onChange={e => setMessage(e.target.value)} onPaste={pasteImages} placeholder={waitingForAnswer ? '请先在问题卡片中回答' : session ? '描述任务，或粘贴图片…' : '先创建一个项目和会话'} disabled={!session||busy||waitingForAnswer} onKeyDown={e => {if(!isMobile&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){submit(e)}}}/><div className="composer-bottom"><div className="composer-settings">{status.capabilities?.plan && session ? <button type="button" className="mode-button" disabled={running || busy} aria-pressed={planMode === true} onClick={() => setPlanMode(value => !value)}>{planMode ? '计划模式' : '普通模式'}</button> : <><span className="dot"/> AI 助手</>}{canPickModel && session && <SessionModelPicker {...sessionModels} disabled={!connected || running || busy} value={modelDraft} onChange={setModelDraft}/>}</div><div><input ref={fileInput} type="file" multiple hidden onChange={e => { addFiles(Array.from(e.target.files || [])); e.currentTarget.value = ''; }}/><button type="button" className="icon-button" title="添加文件（支持分块上传和断点续传）" aria-label="添加文件" disabled={!session||busy||readingFiles||!canFiles} onClick={() => fileInput.current?.click()}><Plus size={18}/></button>{suggestionButton}<span className="enter-hint">{running?(canSteer?'追加到当前任务':'等待当前任务完成'):resumeTurnId?'Enter 继续任务':'Enter 发送 · Shift + Enter 换行'}</span>{running && <button type="button" className="stop-button" title="停止任务" aria-label="停止任务" onClick={stop}><Square size={14} fill="currentColor"/></button>}<button type="submit" className="send-button" aria-label={resumeTurnId?'继续任务':running?'追加要求':'发送消息'} title={resumeTurnId?'继续任务':undefined} disabled={!canSubmit}>{resumeTurnId?<Play size={18}/>:<ArrowUp size={18}/>}</button></div></div></form><div className="composer-note">AI 助手 可能会出错，请核对重要信息。<span>所有登录用户共享当前执行端</span></div></div>}
+      </NextPrompt>;
     }}</ComposerDraft></main>
     {preview && project && <Suspense fallback={<div className="modal-backdrop" role="status">正在打开预览…</div>}>
       <FilePreview projectId={pid} folder={filePath} files={files.filter(file => !file.directory)}

@@ -1,25 +1,29 @@
-.next-prompt {
-  flex: 0 0 auto;
-  padding: 0 4px;
-  font-size: 12px;
+.composer-bottom .next-prompt-button.highlighted {
+  color: var(--warning, #f2c45c);
+  background: var(--warning-surface, #414136);
+  border-radius: 6px;
 }
 
-.next-prompt-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  column-gap: 8px;
+.next-prompt-button:focus-visible {
+  outline: 2px solid var(--accent, #7da5f9);
+  outline-offset: -2px;
+}
+
+.next-prompt-feedback {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  font-size: 12px;
   color: var(--text-secondary, #aaa);
 }
 
-.next-prompt button {
+.next-prompt-preview button {
   padding: 5px 8px;
   border: 1px solid var(--border-strong, #505050);
   border-radius: 6px;
   color: var(--text, #ddd);
 }
 
-.next-prompt button:disabled { opacity: .6; }
+.next-prompt-preview button:disabled { opacity: .6; }
 
 .next-prompt-preview {
   margin: 4px 0;
@@ -37,6 +41,6 @@
 }
 
 @media (max-width: 800px) {
-  .composer-wrap:has(.next-prompt) { max-height: max(var(--composer-limit), calc(var(--composer-min) + 48px)); }
-  .next-prompt button { min-height: 44px; }
+  .composer-wrap:has(.next-prompt-feedback) { max-height: max(var(--composer-limit), calc(var(--composer-min) + 48px)); }
+  .next-prompt-preview button { min-height: 44px; }
 }
