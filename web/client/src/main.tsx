@@ -8,6 +8,7 @@ import { parseQuestionReply, pendingQuestions } from '../../user-input.mjs';
 import { uploadFile } from './upload';
 import { MessageTime, TimeSeparator, TurnTime } from './conversation-time';
 import { duration, messageTime, separator, type ItemTiming, type TurnTiming } from './timing';
+import { NextPrompt } from './next-prompt';
 import { Plus, Folder, FolderOpen, MessageSquare, LoaderCircle, PanelLeftClose, PanelLeftOpen, ArrowUp, Play, Square, ChevronDown, ChevronRight, Files, X, Download, Archive, Trash2, RefreshCw, LogOut, KeyRound, Settings2, ArrowLeft, Check, AlertCircle, Pencil, Terminal, Globe, File, FileText } from 'lucide-react';
 import { FileIcon } from './file-icon';
 const FilePreview = lazy(() => import('./file-preview'));
@@ -171,7 +172,7 @@ function App() {
   const [items, setItems] = useState<Item[]>([]), [running, setRunning] = useState(false), [loadingHistory, setLoadingHistory] = useState(false), [cursor, setCursor] = useState<string | null>(null);
   const [turnTimes, setTurnTimes] = useState<{ sid: string; turns: Record<string, TurnTiming> }>({ sid: '', turns: {} });
   const [taskSummary, setTaskSummary] = useState<{ sid: string; runId?: string; summary: TaskSummary | null }>();
-  const [interruptedTurn, setInterruptedTurn] = useState<{ sid: string; runId?: string; id: string } | null>(null);
+  const [latestTurn, setLatestTurn] = useState<{ sid: string; runId?: string; id: string; status: string } | null>(null);
   const turnEventVersion = useRef(0);
   const [approvals, setApprovals] = useState<any[]>([]), [filePath, setFilePath] = useState('');
   const [files, setFiles] = useState<ProjectFile[]>([]), [loadingFiles, setLoadingFiles] = useState(false);
@@ -643,7 +644,7 @@ function App() {
             }
           } else {
             subscribedRun = undefined;
-            setInterruptedTurn(null);
+            setLatestTurn(null);
           }
           return;
         }
@@ -709,8 +710,7 @@ function App() {
         if ((method === 'turn/started' || method === 'turn/completed') && params.turn) {
           const { id, status, startedAt, completedAt, durationMs } = params.turn;
           turnEventVersion.current++;
-          setInterruptedTurn(method === 'turn/completed' && status === 'interrupted'
-            ? { sid: data.sessionId, runId: subscribedRun, id } : null);
+          setLatestTurn({ sid: data.sessionId, runId: subscribedRun, id, status });
           setTurnTimes(current => {
             const turns = current.sid === data.sessionId ? current.turns : {}, previous = turns[id];
             return { sid: data.sessionId, turns: { ...turns,
@@ -754,7 +754,7 @@ function App() {
         if (disposed) return;
         ready = false;
         clearTimeout(refreshTimer);
-        setSocketConnected(false); setQuestionHistory(''); setInterruptedTurn(null);
+        setSocketConnected(false); setQuestionHistory(''); setLatestTurn(null);
         historyRequest.current?.abort(); historyRequest.current = null;
         if (event.code === 1008) { setUser(null); setItems([]); return; }
         timer = setTimeout(connect, Math.min(1000 * 2 ** reconnects++, 15000));
@@ -808,7 +808,7 @@ function App() {
     hasHistory.current = false; historyCursor.current = null;
     newerCursor.current = null;
     setPlanMode(undefined);
-    setInterruptedTurn(null);
+    setLatestTurn(null);
     followLatest.current = true; prependOffset.current = null;
     previousScrollTop.current = 0;
     setAwayFromBottom(false); setNewMessages(false);
@@ -834,7 +834,7 @@ function App() {
         if (request.signal.aborted || selection.current.sid !== selected.sid) return;
         if (!cursor && turnEventVersion.current === turnAt) {
           const latest = result.turns[0];
-          setInterruptedTurn(latest?.status === 'interrupted' ? { sid: selected.sid, runId, id: latest.id } : null);
+          setLatestTurn(latest ? { sid: selected.sid, runId, id: latest.id, status: latest.status } : null);
         }
         setTurnTimes(current => {
           const turns = { ...(current.sid === selected.sid ? current.turns : {}) };
@@ -1121,8 +1121,8 @@ function App() {
     {session && awayFromBottom && <button type="button" className="jump-latest" onClick={jumpToLatest} aria-label="回到最新消息" title="回到最新消息"><ChevronDown size={19}/>{newMessages && <span>有新消息</span>}</button>}</div>
     <ComposerDraft key={sid} drafts={drafts.current} sessionId={sid} isMobile={isMobile}>{(message, setMessage, input) => {
       const hasContent = Boolean(message.trim() || images.length);
-      const resumeTurnId = !hasContent && !running && interruptedTurn?.sid === sid && interruptedTurn.runId === status.runId
-        ? interruptedTurn.id : undefined;
+      const currentTurn = latestTurn?.sid === sid && latestTurn.runId === status.runId ? latestTurn : null;
+      const resumeTurnId = !hasContent && !running && currentTurn?.status === 'interrupted' ? currentTurn.id : undefined;
       const canSubmit = Boolean((hasContent || resumeTurnId) && session && connected && !busy && !readingFiles && !waitingForAnswer && (!running || canSteer));
       const submit = (event: React.FormEvent) => {
         event.preventDefault();
@@ -1135,6 +1135,9 @@ function App() {
     <div className="composer-extra">{session && <TaskStatus key={sid} summary={taskSummary?.sid === sid && taskSummary.runId === status.runId ? taskSummary.summary : null} running={running} connected={connected} waiting={approvals.some(request => request.params?.isBlocking !== false)}/>}
     {images.length > 0 && <div className="image-attachments">{images.map((file,index) => <div className="image-attachment" key={index} title={`${file.name} · ${formatBytes(file.size)}`}>{file.image ? <img src={file.data} alt={`待发送图片 ${index+1}`}/> : <div className="file-attachment"><FileText size={22}/><span>{file.name}<small>{formatBytes(file.size)}</small></span></div>}<button type="button" aria-label={`移除${file.image ? '图片' : '附件'} ${index+1}`} disabled={busy} onClick={() => setImages(current => current.filter((_,i) => i !== index))}><X size={14}/></button></div>)}</div>}
     </div>
+    {session && connected && !running && !busy && !waitingForAnswer && status.capabilities?.nextPrompt && currentTurn?.status === 'completed' &&
+      <NextPrompt key={JSON.stringify([sid, status.runId, currentTurn.id])} message={message} setMessage={setMessage}
+        generate={signal => api(sessionUrl() + '/next-prompt', { method: 'POST', body: JSON.stringify({ turnId: currentTurn.id }), signal })}/>}
     <textarea ref={input} aria-label="发送消息" value={message} onChange={e => setMessage(e.target.value)} onPaste={pasteImages} placeholder={waitingForAnswer ? '请先在问题卡片中回答' : session ? '描述任务，或粘贴图片…' : '先创建一个项目和会话'} disabled={!session||busy||waitingForAnswer} onKeyDown={e => {if(!isMobile&&e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){submit(e)}}}/><div className="composer-bottom"><div className="composer-settings">{status.capabilities?.plan && session ? <button type="button" className="mode-button" disabled={running || busy} aria-pressed={planMode === true} onClick={() => setPlanMode(value => !value)}>{planMode ? '计划模式' : '普通模式'}</button> : <><span className="dot"/> AI 助手</>}{canPickModel && session && <SessionModelPicker {...sessionModels} disabled={!connected || running || busy} value={modelDraft} onChange={setModelDraft}/>}</div><div><input ref={fileInput} type="file" multiple hidden onChange={e => { addFiles(Array.from(e.target.files || [])); e.currentTarget.value = ''; }}/><button type="button" className="icon-button" title="添加文件（支持分块上传和断点续传）" aria-label="添加文件" disabled={!session||busy||readingFiles||!canFiles} onClick={() => fileInput.current?.click()}><Plus size={18}/></button><span className="enter-hint">{running?(canSteer?'追加到当前任务':'等待当前任务完成'):resumeTurnId?'Enter 继续任务':'Enter 发送 · Shift + Enter 换行'}</span>{running && <button type="button" className="stop-button" title="停止任务" aria-label="停止任务" onClick={stop}><Square size={14} fill="currentColor"/></button>}<button type="submit" className="send-button" aria-label={resumeTurnId?'继续任务':running?'追加要求':'发送消息'} title={resumeTurnId?'继续任务':undefined} disabled={!canSubmit}>{resumeTurnId?<Play size={18}/>:<ArrowUp size={18}/>}</button></div></div></form><div className="composer-note">AI 助手 可能会出错，请核对重要信息。<span>所有登录用户共享当前执行端</span></div></div>;
     }}</ComposerDraft></main>
     {preview && project && <Suspense fallback={<div className="modal-backdrop" role="status">正在打开预览…</div>}>

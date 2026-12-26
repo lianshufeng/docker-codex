@@ -32,6 +32,7 @@ export function sharedApi(bus, config, broadcast) {
   router.use((req, res, next) => context.run({ runId: bus.state.runId }, next));
   const reservations = new Map(), approvals = new Map(), submitted = new Map(), answeredQuestions = new Map(), deletingProjects = new Set();
   const asyncQuestions = new Map();
+  const pendingSuggestions = new Set();
   const waiting = t => Boolean(t.status?.activeFlags?.includes('waitingOnUserInput'));
   const listedSession = t => ({ ...sessionOf(t), running: t.status?.type === 'active' || reservations.has(t.id), waiting: waiting(t) });
   const catalogPage = projectCatalog(bus, listedSession);
@@ -41,7 +42,7 @@ export function sharedApi(bus, config, broadcast) {
     read: bus.supports('thread/goal/get'), update: bus.supports('thread/goal/set'), clear: bus.supports('thread/goal/clear'),
   });
   const capabilities = () => ({ steer: bus.supports('turn/steer'), plan: bus.supports('config/read') && bus.supports('turn/start'),
-    models: models.supported(), goals: goalCapabilities(),
+    models: models.supported(), goals: goalCapabilities(), nextPrompt: bus.supports('thread/sample'),
     renameThread: bus.supports('thread/name/set'), archiveThread: bus.supports('thread/archive'), deleteProject: bus.supports('thread/delete'),
     files: bus.supports('fs/readDirectory') && bus.supports('fs/readFile'), shared: true,
     fileTransfer: transport?.limits(), maxFileBytes: transport?.limits() ? transport.limits().maxFileBytes : null });
@@ -468,6 +469,47 @@ export function sharedApi(bus, config, broadcast) {
     res.json({ turns: result.data,
       nextCursor: result.nextCursor, active: running ? activeTurn?.id || reservations.get(t.id) || 'unknown' : reservations.get(t.id) || null,
       approvals: await pending(), status: t.status });
+  });
+  router.post('/projects/:pid/sessions/:sid/next-prompt', async (req, res) => {
+    const turnId = req.body?.turnId;
+    requireValue(typeof turnId === 'string' && turnId.length > 0 && turnId.length <= 256, '轮次标识无效');
+    if (!bus.supports('thread/sample')) throw new HttpError(409, '当前执行端不支持生成下一步建议');
+    const key = JSON.stringify([context.getStore().runId, req.params.sid]);
+    if (pendingSuggestions.has(key)) throw new HttpError(409, '正在生成下一步建议，请稍候');
+    pendingSuggestions.add(key);
+    const changed = () => new HttpError(409, '会话已变化，请在最新一轮成功结束后生成建议');
+    try {
+      const t = await thread(req);
+      const ensureLatest = async () => {
+        const { data: [latest] } = await turnSummaries(t.id, 1);
+        if (latest?.id !== turnId || latest.status !== 'completed' || reservations.has(t.id) ||
+          deletingProjects.has(req.params.pid)) throw changed();
+      };
+      if (t.status?.type === 'active') throw changed();
+      await ensureLatest();
+      if (t.status?.type === 'notLoaded') await resumeThread(t, 15_000);
+      let sample;
+      try {
+        sample = await bus.rpc('thread/sample', {
+          threadId: t.id, expectedTurnId: turnId,
+          prompt: '根据当前会话刚完成的一轮，用用户的口吻写一条具体、可直接发送的下一步请求。使用和会话一致的语言，引用相关细节。只输出这一条请求，不执行任务。',
+          threadSource: 'composer_predictions', turnTrigger: 'composer_predictions',
+        }, 90_000);
+      } catch (error) {
+        if (error.rpcCode === -32601 || /requires experimentalApi/i.test(error.message)) {
+          throw new HttpError(409, '当前执行端不支持生成下一步建议');
+        }
+        if (error.status === 504) throw new HttpError(504, '生成建议超时，请重试');
+        if (error.status === 503) throw error;
+        await ensureLatest();
+        throw new HttpError(502, '生成建议失败，请重试');
+      }
+      await ensureLatest();
+      if (sample.sourceTurnId !== turnId) throw changed();
+      res.json({ turnId, text: typeof sample.text === 'string' ? sample.text.trim() : '' });
+    } finally {
+      pendingSuggestions.delete(key);
+    }
   });
   router.post('/projects/:pid/sessions/:sid/messages', express.json({ limit: Number.MAX_SAFE_INTEGER }), async (req, res) => {
     const requestId = req.body.requestId;

@@ -1,0 +1,42 @@
+.next-prompt {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.next-prompt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  color: var(--text-secondary, #aaa);
+}
+
+.next-prompt button {
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong, #505050);
+  border-radius: 6px;
+  color: var(--text, #ddd);
+}
+
+.next-prompt button:disabled { opacity: .6; }
+
+.next-prompt-preview {
+  margin: 4px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border, #303030);
+  border-radius: 8px;
+}
+
+.next-prompt-preview p {
+  max-height: 4.5em;
+  margin: 0 0 4px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 800px) {
+  .composer-wrap:has(.next-prompt) { max-height: max(var(--composer-limit), calc(var(--composer-min) + 48px)); }
+  .next-prompt button { min-height: 44px; }
+}
