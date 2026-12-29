@@ -77,7 +77,7 @@ function ProjectSessions({ project, createdIds, onPage, renderSession, children 
   renderSession: (session: Session) => React.ReactNode;
   children: React.ReactNode;
 }) {
-  const [ids, setIds] = useState<string[]>([]);
+  const [ids, setIds] = useState<string[]>(() => project.sessions.slice(0, 20).map(s => s.id));
   const [cursor, setCursor] = useState<string | null>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -102,7 +102,7 @@ function ProjectSessions({ project, createdIds, onPage, renderSession, children 
       if (nextCursor && seenCursors.current.has(nextCursor)) throw new Error('会话分页位置重复，请重试');
       if (nextCursor) seenCursors.current.add(nextCursor);
       latest.current.onPage({ ...latest.current.project, sessions });
-      setIds(current => [...new Set([...current, ...sessions.map(session => session.id)])]);
+      setIds(current => [...new Set([...(after ? current : []), ...sessions.map(session => session.id)])]);
       setCursor(nextCursor);
     } catch (error) {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : '加载会话失败');
@@ -421,7 +421,10 @@ function App() {
     setLoadingHistory(true);
     try {
       const query = new URLSearchParams({ view: 'items' });
-      if (older && historyCursor.current) query.set('cursor', historyCursor.current);
+      if (older && historyCursor.current) {
+        query.set('cursor', historyCursor.current);
+        query.set('older', '1');
+      }
       if (incremental) query.set('cursor', incremental);
       const url = sessionUrl(selected.pid, selected.sid) + '/history?';
       let result;
@@ -822,7 +825,7 @@ function App() {
   }, [pid, sid]);
   const timingIds = [...new Set(items.map(item => item.turnId).filter(Boolean))].join(',');
   useEffect(() => {
-    if (!sid || !socketConnected || !status.connected) return;
+    if (!sid || questionHistory !== sid || !socketConnected || !status.connected) return;
     const request = new AbortController(), selected = { pid, sid }, liveAt = liveVersion.current;
     const turnAt = turnEventVersion.current, runId = status.runId;
     void (async () => {
@@ -852,7 +855,7 @@ function App() {
       } while (cursor && pending.size);
     })().catch(() => { /* 旧执行端不支持时间元数据时保留正文，不补造时间。 */ });
     return () => request.abort();
-  }, [pid, sid, timingIds, socketConnected, status.connected, status.runId, running]);
+  }, [pid, sid, questionHistory, timingIds, socketConnected, status.connected, status.runId, running]);
   useLayoutEffect(() => {
     fileVersion.current++;
     setFiles([]); exitSelection(); setPreview('');
@@ -1081,7 +1084,10 @@ function App() {
       {recentSessions.length===0 && <p className="sidebar-empty">{query ? (matchingProjects.length ? '匹配的项目下暂无会话' : '没有找到匹配的会话') : '新建会话后会显示在这里'}</p>}
       {(recentSessions.length>recentLimit || sessionCursor) && <button className="load-more-sessions" disabled={pageLoading} onClick={moreSessions}>查看更多会话 <ChevronDown size={13}/></button>}</div>
       {(!query || matchingProjects.length > 0) && <div className="section-label project-section-label">项目 <span>{matchingProjects.length}</span></div>}{!query && projects.length === 0 && <p className="sidebar-empty">创建一个项目<br/>开始整理你的想法</p>}{matchingProjects.map(p => <div className="project-group" key={p.id}><div className={'project-row '+(pid===p.id?'selected-project':'')}><button className="project-label" title={p.cwd} onClick={() => { if (query) { setPid(p.id); setSid(p.sessions[0]?.id || ''); setCollapsed(v => ({...v,[p.id]:false})); setSessionQuery(''); setRecentLimit(8); return; } if (!isMobile || pid !== p.id) { setPid(p.id); setSid(p.sessions[0]?.id || ''); } setCollapsed(v => ({...v,[p.id]:!(v[p.id] ?? (pid!==p.id))})); }}>{(collapsed[p.id] ?? (pid!==p.id)) ? <ChevronRight size={13}/> : <ChevronDown size={13}/>}<Folder size={16}/><span>{p.name}{(projectNameCounts.get(p.name) ?? 0) > 1 && <small className="project-parent">{projectParent(p.cwd)}</small>}</span></button><div className="row-actions"><button title="创建会话" onClick={() => openDialog({type:'session',title:'创建会话',project:p})}><Plus size={14}/></button><button disabled title="目录分组名称由执行端路径决定" onClick={() => openDialog({type:'rename-project',title:'重命名项目',value:p.name,project:p})}><Pencil size={13}/></button><button disabled={busy||!connected||!canDeleteProject} title={canDeleteProject?"删除项目及全部会话":"更新执行端连接服务后可删除项目"} onClick={() => openDialog({type:'delete-project',title:'删除项目',project:p})}><Trash2 size={13}/></button></div></div>{!query && !(collapsed[p.id] ?? (pid!==p.id)) && <ProjectSessions key={status.runId} project={p} createdIds={createdSessionIds}
-        onPage={page => setProjects(current => mergeProjects(current, [page]))}
+        onPage={page => {
+          setProjects(current => mergeProjects(current, [page]));
+          if (selection.current.pid === page.id && !selection.current.sid && page.sessions.length) setSid(page.sessions[0].id);
+        }}
         renderSession={s => <div className={'session-row '+(sid===s.id?'active':'')} key={s.id}><button onClick={() => selectSession(p.id,s.id)}>{sessionIndicator(s,14)}<span>{s.name}</span></button><div className="row-actions"><button title={canRenameThread?"重命名会话":"更新桌面连接服务后可修改名称"} disabled={!canRenameThread} onClick={() => openDialog({type:'rename-session',title:'重命名会话',value:s.name,project:p,session:s})}><Pencil size={12}/></button><button title="归档会话" disabled={!canArchiveThread} onClick={() => openDialog({type:'archive-session',title:'归档会话',project:p,session:s})}><Archive size={12}/></button></div></div>}>
         <button className="add-session" onClick={() => openDialog({type:'session',title:'创建会话',project:p})}><Plus size={13}/> 新会话</button>
       </ProjectSessions>}</div>)}

@@ -237,6 +237,97 @@ test('project catalog pages ten distinct directories independently of session pa
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
+test('project catalog follows app-server projects and omits unassigned temporary directories', async () => {
+  const bus = new EventEmitter();
+  bus.state = { runId: 'official' };
+  bus.supports = method => method === 'project/list';
+  const officialRoot = 'C:\\Users\\测试\\Documents\\Codex\\正式项目';
+  const calls = [];
+  bus.rpc = async (method, params) => {
+    calls.push([method, params]);
+    assert.equal(method, 'project/list');
+    return params.cursor ? { data: [], nextCursor: null } :
+      { data: [{ id: 'official-id', name: '正式项目', roots: [{ path: officialRoot }] }], nextCursor: 'second' };
+  };
+  const app = express();
+  app.use(sharedApi(bus, {}, () => {}).router);
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise(resolve => server.once('listening', resolve));
+    const result = await (await fetch(`http://127.0.0.1:${server.address().port}/projects?view=catalog`)).json();
+    assert.deepEqual(result.projects.map(project => [project.name, project.sessions]), [['正式项目', []]]);
+    assert.deepEqual(calls, [['project/list', { limit: 10 }]]);
+    const next = await fetch(`http://127.0.0.1:${server.address().port}/projects?view=catalog&cursor=${result.nextCursor}`);
+    assert.equal((await next.json()).nextCursor, null);
+    assert.deepEqual(calls[1], ['project/list', { limit: 10, cursor: 'second' }]);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('legacy project catalog filters only the Codex temporary directory shape', async () => {
+  const bus = new EventEmitter();
+  bus.state = { runId: 'legacy' };
+  bus.supports = () => false;
+  const temporary = 'C:\\Users\\测试\\Documents\\Codex\\2026-12-18\\new-chat';
+  const custom = 'C:\\Users\\测试\\Documents\\Codex\\我的项目\\new-chat';
+  bus.rpc = async method => {
+    assert.equal(method, 'thread/list');
+    return { data: [
+      { id: 'temporary-thread', cwd: temporary },
+      { id: 'custom-thread', cwd: custom },
+    ], nextCursor: null };
+  };
+  const app = express();
+  app.use(sharedApi(bus, {}, () => {}).router);
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise(resolve => server.once('listening', resolve));
+    const result = await (await fetch(`http://127.0.0.1:${server.address().port}/projects?view=catalog`)).json();
+    assert.deepEqual(result.projects.map(project => project.name), ['new-chat']);
+    assert.equal(result.projects[0].cwd, custom);
+    const initial = await (await fetch(`http://127.0.0.1:${server.address().port}/projects?view=page`)).json();
+    assert.deepEqual(initial.projects.map(project => project.name), ['new-chat']);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('overlapping history reads share metadata, validate each directory and skip older approvals', async t => {
+  const bus = new EventEmitter(), cwd = '/workspace/历史';
+  bus.state = { runId: 'history' };
+  bus.remote = { runId: 'bridge', pendingRequests: true };
+  const both = Promise.withResolvers(), pending = Promise.withResolvers();
+  let reads = 0, snapshots = 0, pages = 0, arrived = 0;
+  bus.rpc = async method => {
+    if (method === 'thread/read') {
+      reads++;
+      await both.promise;
+      return { thread: { id: 'test', cwd } };
+    }
+    if (method === 'bridge/pendingRequests') {
+      snapshots++;
+      pending.resolve();
+      return { requests: [] };
+    }
+    assert.equal(method, 'thread/items/list');
+    pages++;
+    await pending.promise;
+    return { data: [], nextCursor: 'older' };
+  };
+  const app = express();
+  app.use((req, res, next) => { next(); if (++arrived === 2) both.resolve(); });
+  app.use(sharedApi(bus, {}, () => {}).router);
+  app.use((error, req, res, next) => res.sendStatus(error.status || 500));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => { both.resolve(); pending.resolve(); server.close(); });
+  const get = (root, query = '') => fetch(`http://127.0.0.1:${server.address().port}/projects/${projectId(root)}/sessions/test/history?view=items${query}`,
+    { signal: AbortSignal.timeout(3000) });
+  const [ok, denied] = await Promise.all([get(cwd), get('/workspace/其他')]);
+  assert.equal(denied.status, 404);
+  assert.deepEqual([reads, pages, snapshots], [1, 1, 1]);
+  const { nextCursor } = await ok.json();
+  assert.equal((await get(cwd, '&older=1&cursor=' + nextCursor)).status, 200);
+  assert.deepEqual([reads, pages, snapshots], [2, 2, 1]);
+});
+
 test('expanded project reads one session page at a time and passes the upstream cursor', async () => {
   const bus = new EventEmitter();
   bus.state = { runId: 'test' };

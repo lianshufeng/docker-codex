@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import { FileTransport, chunkBytes, checksum } from './file-transport.mjs';
 import { Locks, HttpError, requireValue, displayName } from './storage.mjs';
 import { decodeImages, decodeFiles } from './images.mjs';
-import { absolute, childPath, projectId, projectOf, sessionOf, listThreadPage, listThreads, checkedPath, imageLocation, projectOptions, linuxProjectPath } from './app-workspace.mjs';
+import { absolute, childPath, isTemporaryProjectPath, projectId, projectOf, sessionOf, listThreadPage, listThreads, checkedPath, imageLocation, projectOptions, linuxProjectPath } from './app-workspace.mjs';
 import { historyPage } from './history-page.mjs';
 import { projectCatalog } from './project-catalog.mjs';
 import { modelCatalog } from './model-catalog.mjs';
@@ -118,8 +118,19 @@ export function sharedApi(bus, config, broadcast) {
     }
     next();
   });
+  const reading = new Map();
   async function thread(req) {
-    const result = await bus.rpc('thread/read', { threadId: req.params.sid });
+    const threadId = req.params.sid;
+    const key = JSON.stringify([context.getStore().runId, threadId]);
+    let request = req.method === 'GET' && reading.get(key);
+    if (!request) {
+      request = bus.rpc('thread/read', { threadId });
+      if (req.method === 'GET') {
+        request = request.finally(() => reading.delete(key));
+        reading.set(key, request);
+      }
+    }
+    const result = await request;
     if (projectId(result.thread.cwd) !== req.params.pid) throw new HttpError(404, '会话不在此目录');
     return result.thread;
   }
@@ -220,7 +231,8 @@ export function sharedApi(bus, config, broadcast) {
     if (req.query.view === 'catalog') return res.json(await catalogPage(pageCursor, req.user?.id));
     const page = paged ? await listThreadPage(bus, { limit: 30, sortKey: 'updated_at',
       cursor: pageCursor, ...(query ? { searchTerm: query } : {}) }) : null;
-    const threads = page ? page.data.slice(0, 30) : await listThreads(bus);
+    const threads = (page ? page.data.slice(0, 30) : await listThreads(bus))
+      .filter(thread => !thread.ephemeral && !isTemporaryProjectPath(thread.cwd));
     if (page && !pageCursor && !query && selected && !threads.some(t => t.id === selected)) {
       try {
         const { thread: saved } = await bus.rpc('thread/read', { threadId: selected });
@@ -453,9 +465,12 @@ export function sharedApi(bus, config, broadcast) {
     const t = await thread(req), cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
     const pending = () => pendingForThread(t);
     if (req.query.view === 'items') {
-      const page = await historyPage(bus, t.id, cursor, { itemId: typeof req.query.output === 'string' ? req.query.output : undefined,
-        turnId: typeof req.query.turn === 'string' ? req.query.turn : undefined });
-      return res.json({ ...page, active: t.status?.type === 'active' || reservations.has(t.id), approvals: await pending() });
+      const [page, requests] = await Promise.all([
+        historyPage(bus, t.id, cursor, { itemId: typeof req.query.output === 'string' ? req.query.output : undefined,
+          turnId: typeof req.query.turn === 'string' ? req.query.turn : undefined }),
+        req.query.output || (cursor && req.query.older === '1') ? undefined : pending(),
+      ]);
+      return res.json({ ...page, active: t.status?.type === 'active' || reservations.has(t.id), approvals: requests });
     }
     if (req.query.view === 'timing') {
       const result = await turnSummaries(t.id, 50, cursor);

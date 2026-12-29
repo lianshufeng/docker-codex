@@ -124,6 +124,7 @@ function startChild() {
   } }) + '\n');
 }
 client.on('connect', () => {
+  client.stream?.setNoDelay?.(true);
   connected = true;
   client.subscribe([`${base}/in`, `${base}/command`, `${base}/files/request/+`], { qos: 1, rh: 2, rap: true }, (error, granted) => {
     if (error || !granted?.length || granted.some(item => item.qos > 2)) {

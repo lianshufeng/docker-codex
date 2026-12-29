@@ -76,7 +76,7 @@ web/data/users.json                 # 唯一本地持久化业务数据：用户
   实际文件……
 ```
 
-项目来自分页 `thread/list`，并补充 `thread/loaded/list` 中尚未物化的线程；项目 ID 由规范化 cwd 编码，展示名称为目录末段。app-server 没有通用项目管理 API，桌面里只收藏了目录但没有会话的项目不会出现，可手动选择该目录创建会话。登录 JSON 修改串行化并原子替换；仅支持单个 Web 服务进程，不要横向扩容后共写 users.json。既有 `.web-project.json` 和目录保留，但不再读取或写入。
+项目列表优先使用 `project/list` 按页读取，取首个根目录作为工作目录，展开时再按 `cwd` 查询会话。旧执行端按 `thread/list` 和 `thread/loaded/list` 分组，跳过临时会话和 `Documents/Codex/YYYY-MM-DD/new-chat` 目录。Web 项目 ID 由规范化 cwd 编码。登录 JSON 修改串行化并原子替换；仅支持单个 Web 服务进程，不要横向扩容后共写 users.json。既有 `.web-project.json` 和目录保留，但不再读取或写入。
 
 网页首屏通过 `thread/list` 取最近 30 个会话，保存的当前会话可单独补入。向下加载更多会话时使用执行端游标，搜索通过执行端的会话标题过滤。已加载的目录也可以按目录名筛选。Codex 重启后未发送过消息的空线程可能没有持久化记录。当前列表查询未归档线程，恢复归档可在原客户端操作。
 

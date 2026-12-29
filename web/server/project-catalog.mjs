@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { listThreadPage, projectOf } from './app-workspace.mjs';
+import { isTemporaryProjectPath, listThreadPage, projectOf } from './app-workspace.mjs';
 import { HttpError, Locks } from './storage.mjs';
 
 const pageSize = 10;
@@ -8,6 +8,32 @@ const maxIdleMs = 30 * 60_000;
 
 export function projectCatalog(bus, session) {
   const scans = new Map(), locks = new Locks();
+
+  async function officialPage(scan, offset) {
+    if (scan.legacy) return null;
+    let page;
+    try {
+      page = await bus.rpc('project/list', { limit: pageSize, ...(scan.cursor ? { cursor: scan.cursor } : {}) });
+    } catch (error) {
+      if (offset || !(error.rpcCode === -32601 || /method not found|unknown method|not supported|unsupported/i.test(error.message))) throw error;
+      scan.legacy = true;
+      return null;
+    }
+    if (page.nextCursor && scan.cursors.has(page.nextCursor)) throw new HttpError(502, '执行端重复返回同一个项目分页游标');
+    const projects = [];
+    for (const project of page.data) {
+      const root = project.roots?.[0]?.path;
+      if (!root) continue;
+      const item = projectOf(root);
+      if (scan.seen.has(item.id)) continue;
+      scan.seen.add(item.id);
+      item.name = project.name || item.name;
+      projects.push(item);
+    }
+    scan.cursor = page.nextCursor;
+    if (scan.cursor) scan.cursors.add(scan.cursor);
+    return { projects, nextCursor: scan.cursor ? `${scan.id}:${offset + 1}` : null };
+  }
 
   async function nextThread(scan) {
     while (!scan.buffer.length && scan.source) {
@@ -49,7 +75,7 @@ export function projectCatalog(bus, session) {
     let scan = scans.get(id);
     if (!cursor) {
       while (scans.size >= maxScans) scans.delete(scans.keys().next().value);
-      scan = { owner, runId: bus.state.runId, source: 'threads', buffer: [], cursors: new Set(),
+      scan = { id, owner, legacy: !bus.supports('project/list'), runId: bus.state.runId, source: 'threads', buffer: [], cursors: new Set(),
         listedThreads: new Set(), seen: new Set(), pending: [], pages: [] };
     }
     if (!scan || scan.owner !== owner || scan.runId !== bus.state.runId ||
@@ -62,10 +88,12 @@ export function projectCatalog(bus, session) {
     return locks.run(id, async () => {
       if (scan.pages[offset]) return scan.pages[offset];
       if (offset !== scan.pages.length) throw new HttpError(409, '项目分页已失效，请重新加载项目列表');
+      const official = await officialPage(scan, offset);
+      if (official) { scan.pages.push(official); return official; }
       while (scan.pending.length < pageSize) {
         const thread = await nextThread(scan);
         if (!thread) break;
-        if (!thread.cwd) continue;
+        if (!thread.cwd || thread.ephemeral || isTemporaryProjectPath(thread.cwd)) continue;
         const project = projectOf(thread.cwd);
         if (scan.seen.has(project.id)) continue;
         scan.seen.add(project.id);

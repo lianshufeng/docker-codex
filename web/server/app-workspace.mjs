@@ -13,6 +13,11 @@ export function projectId(cwd) {
   const full = absolute(cwd);
   return Buffer.from(pathApi(full) === path.win32 ? full.toLowerCase() : full).toString('base64url');
 }
+export function isTemporaryProjectPath(value) {
+  if (typeof value !== 'string') return false;
+  const normalized = value.replace(/^\\\\\?\\/, '').replaceAll('\\', '/').replace(/\/+$/, '').toLocaleLowerCase();
+  return /(?:^|\/)documents\/codex\/\d{4}-\d{2}-\d{2}\/new-chat$/.test(normalized);
+}
 export const projectOf = cwd => ({ id: projectId(cwd), cwd, name: pathApi(cwd).basename(cwd) || cwd, sessions: [] });
 export const sessionOf = thread => ({ id: thread.id, threadId: thread.id, name: thread.name || thread.preview?.split(/\r?\n|附件：/)[0].trim().slice(0, 80) || '新会话',
   createdAt: new Date((thread.createdAt || 0) * 1000).toISOString(), updatedAt: new Date((thread.updatedAt || 0) * 1000).toISOString() });

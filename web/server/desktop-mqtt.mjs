@@ -19,6 +19,7 @@ export class DesktopBus extends EventEmitter {
       resubscribe: false, queueQoSZero: false, connectTimeout: 10000 });
     this.client.on('error', error => console.error('mqtt_connection', error.message));
     this.client.on('connect', () => {
+      this.client.stream?.setNoDelay?.(true);
       this.subscribed = false; this.remote = undefined;
       this.candidates.clear(); this.base = undefined; this.subscribedBase = undefined;
       this.client.subscribe('codex/+/status', { qos: 1 }, (error, granted) => {
